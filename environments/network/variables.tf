@@ -3,6 +3,26 @@ variable "aws_region" {
   default = "us-east-1"
 }
 
+variable "network_automation_pipeline_role_arn" {
+  description = "Exact Shared Services pipeline role ARN; empty disables network automation role creation."
+  type        = string
+  default     = ""
+
+  validation {
+    condition = var.network_automation_pipeline_role_arn == "" || (
+      can(regex("^arn:aws:iam::[0-9]{12}:role/.+$", var.network_automation_pipeline_role_arn)) &&
+      can(jsondecode(var.network_automation_policy_json))
+    )
+    error_message = "When enabling network automation, provide the exact pipeline role ARN and valid reviewed permissions policy."
+  }
+}
+
+variable "network_automation_policy_json" {
+  description = "Reviewed network automation policy, scoped to resources owned by Networking."
+  type        = string
+  default     = ""
+}
+
 variable "expected_account_id" {
   description = "AWS account ID expected to run this environment."
   type        = string

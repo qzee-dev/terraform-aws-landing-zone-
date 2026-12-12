@@ -8,6 +8,8 @@ Read the canonical [Self-Managed Landing Zone Runbook](docs/SELF-MANAGED-LANDING
 before running Terraform. It contains the architecture, placeholder inventory,
 new-Organization sequence, state bootstrap, Entra/AD federation, permissions,
 existing-account adoption, network placement, SCP cautions, and go-live gates.
+Use the [CIDR Allocation Registry](docs/CIDR-ALLOCATION-REGISTRY.md) for
+repository-known ranges, allocation status, and the proposed approval process.
 
 ## What is included
 
@@ -22,10 +24,13 @@ existing-account adoption, network placement, SCP cautions, and go-live gates.
   high-severity SNS email notifications.
 - TGW-routed east-west inspection with a multi-AZ AWS Network Firewall and
   custom inspection-VPC NACL.
-- An SCP baseline attached to the five member-account OUs. It blocks member
-  accounts from leaving the Organization and prevents root access-key creation.
+- An SCP baseline attached to the Organization root, inherited by member
+  accounts. It blocks leaving the Organization and root access-key creation;
+  SCPs do not restrict the management account.
 - Example Identity Center permission sets/assignments, Transit Gateway, VPCs,
   shared services, and workload roots.
+- Policy-driven Identity Center assignments, per-workflow GitHub OIDC pipeline
+  roles, exact-principal deployment roles, and per-account break-glass alerts.
 - Approval-gated bootstrap and single-environment deployment scripts.
 
 ## Important limitations
@@ -33,7 +38,7 @@ existing-account adoption, network placement, SCP cautions, and go-live gates.
 - Do **not** run bootstrap against an existing Organization. This repository
   does not automatically adopt existing accounts.
 - The production, non-production, and sandbox SCP examples are not attached.
-  The baseline SCP is attached to member-account OUs but does not restrict the
+  The baseline SCP is attached to the Organization root but does not restrict the
   management account; review its effects before applying bootstrap.
 - GuardDuty and each AWS Config recorder are configured in one selected Region.
   Security Hub central configuration links all supported Regions; verify the
@@ -49,6 +54,11 @@ existing-account adoption, network placement, SCP cautions, and go-live gates.
 - Identity Center must be enabled and connected to one workforce source before
   the management root is applied. Terraform does not configure SAML/SCIM or
   create/synchronize directory groups.
+- Identity Center permission sets and assignments have no default grants.
+  Supply reviewed inline/managed policies and synchronized group/account IDs.
+  GitHub OIDC and target deployment roles are disabled until configured.
+- Break-glass notifications are created in each environment account; configure
+  approved alert subscriptions in every environment's local tfvars.
 - State is segmented by environment but remains in the management account.
 - Example CIDRs, emails, account IDs, group IDs, role ARNs, secrets, and service
   values are placeholders. Replace them with approved values locally; never

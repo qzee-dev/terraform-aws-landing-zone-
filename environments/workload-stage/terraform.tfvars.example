@@ -3,3 +3,9 @@ terraform_role_arn  = "<ARN_OF_STAGE_TERRAFORM_EXECUTION_ROLE>"
 
 transit_gateway_id = "<TRANSIT_GATEWAY_ID_FROM_NETWORK_OUTPUT>"
 transit_route_cidrs = ["10.30.0.0/16", "10.40.0.0/16"]
+
+# Keep disabled until the central pipeline role and reviewed policy are ready.
+deployment_pipeline_role_arn       = ""
+deployment_permissions_policy_json = ""
+break_glass_alert_emails            = []
+break_glass_emergency_role_arns     = []

@@ -73,3 +73,83 @@ variable "dns_zone_name" {
     error_message = "Replace the DNS zone placeholder with the approved private domain."
   }
 }
+
+variable "github_pipelines" {
+  description = "Independent GitHub pipeline roles, each restricted to exact subjects and target role ARNs."
+  type = map(object({
+    role_name                   = string
+    allowed_subjects            = set(string)
+    target_deployment_role_arns = set(string)
+  }))
+  default = {}
+
+  validation {
+    condition = alltrue([
+      for pipeline in values(var.github_pipelines) :
+      length(pipeline.allowed_subjects) > 0 &&
+      alltrue([for subject in pipeline.allowed_subjects : !strcontains(subject, "*")]) &&
+      alltrue([
+        for role_arn in pipeline.target_deployment_role_arns :
+        can(regex("^arn:aws:iam::[0-9]{12}:role/.+$", role_arn))
+      ])
+    ])
+    error_message = "Each pipeline requires exact non-wildcard OIDC subjects and valid target role ARNs."
+  }
+}
+
+variable "create_github_oidc_provider" {
+  description = "Create the account-level GitHub OIDC provider. Set false if it already exists."
+  type        = bool
+  default     = true
+}
+
+variable "existing_github_oidc_provider_arn" {
+  description = "Existing GitHub OIDC provider ARN when create_github_oidc_provider is false."
+  type        = string
+  default     = ""
+
+  validation {
+    condition = length(var.github_pipelines) == 0 || var.create_github_oidc_provider || (
+      can(regex(
+        "^arn:aws:iam::[0-9]{12}:oidc-provider/token\\.actions\\.githubusercontent\\.com$",
+        var.existing_github_oidc_provider_arn
+      )) &&
+      endswith(
+        var.existing_github_oidc_provider_arn,
+        ":${var.expected_account_id}:oidc-provider/token.actions.githubusercontent.com"
+      )
+    )
+    error_message = "Configure the existing GitHub OIDC provider ARN when pipelines are enabled and provider creation is disabled."
+  }
+}
+
+variable "github_oidc_thumbprints" {
+  description = "Verified CA thumbprints for a newly created GitHub OIDC provider."
+  type        = list(string)
+  default     = ["6938fd4d98bab03faadb97b34396831e3780aea1"]
+
+  validation {
+    condition     = length(var.github_oidc_thumbprints) > 0 && alltrue([for thumbprint in var.github_oidc_thumbprints : can(regex("^[A-Fa-f0-9]{40}$", thumbprint))])
+    error_message = "Provide one or more verified 40-character hexadecimal OIDC thumbprints."
+  }
+}
+
+variable "platform_pipeline_role_arn" {
+  description = "Exact GitHub pipeline role ARN allowed to assume PlatformAutomationRole; empty disables it."
+  type        = string
+  default     = ""
+
+  validation {
+    condition = var.platform_pipeline_role_arn == "" || (
+      can(regex("^arn:aws:iam::[0-9]{12}:role/.+$", var.platform_pipeline_role_arn)) &&
+      can(jsondecode(var.platform_automation_policy_json))
+    )
+    error_message = "When enabling platform automation, provide the exact pipeline role ARN and valid reviewed permissions policy."
+  }
+}
+
+variable "platform_automation_policy_json" {
+  description = "Reviewed Shared Services automation policy, scoped to resources owned by the platform team."
+  type        = string
+  default     = ""
+}

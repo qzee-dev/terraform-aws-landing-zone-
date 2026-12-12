@@ -1,6 +1,13 @@
 terraform {
   required_version = ">= 1.10.0"
   backend "s3" {}
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "= 5.100.0"
+    }
+  }
 }
 
 provider "aws" {
@@ -57,16 +64,6 @@ module "config_recorder" {
 module "iam_identity_center" {
   source = "../../modules/iam-identity-center"
 
-  security_audit_group_id = var.security_audit_group_id
-  network_admin_group_id  = var.network_admin_group_id
-  developer_group_id      = var.developer_group_id
-  stage_readonly_group_id = var.stage_readonly_group_id
-  prod_readonly_group_id  = var.prod_readonly_group_id
-  platform_admin_group_id = var.platform_admin_group_id
-  management_account_id   = var.expected_account_id
-  security_account_id     = var.security_account_id
-  network_account_id      = var.network_account_id
-  development_account_id  = var.development_account_id
-  staging_account_id      = var.staging_account_id
-  production_account_id   = var.production_account_id
+  permission_sets = var.identity_center_permission_sets
+  assignments     = var.identity_center_assignments
 }

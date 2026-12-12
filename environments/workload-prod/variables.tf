@@ -47,3 +47,23 @@ variable "db_password" {
     error_message = "Inject the real database password through a secret manager or CI secret."
   }
 }
+
+variable "deployment_pipeline_role_arn" {
+  description = "Exact protected Shared Services pipeline role ARN; leave empty to keep production deployments disabled."
+  type        = string
+  default     = ""
+
+  validation {
+    condition = var.deployment_pipeline_role_arn == "" || (
+      can(regex("^arn:aws:iam::[0-9]{12}:role/.+$", var.deployment_pipeline_role_arn)) &&
+      can(jsondecode(var.deployment_permissions_policy_json))
+    )
+    error_message = "When enabling production deployment, provide the exact protected pipeline role ARN and a valid least-privilege policy."
+  }
+}
+
+variable "deployment_permissions_policy_json" {
+  description = "Reviewed target-account production deployment policy JSON; scope actions and resources to the production workload."
+  type        = string
+  default     = ""
+}

@@ -40,7 +40,7 @@ flowchart TB
   end
   IDC -->|"SecurityAudit - read-only"| Security
   IDC -->|"NetworkAdmin"| Network
-  IDC -->|"Developer - PowerUserAccess"| Dev
+  IDC -->|"Developer - reviewed non-production policy"| Dev
   IDC -->|"ReadOnly"| Stage
   IDC -->|"ReadOnly"| Prod
   IDC -. "Optional, tightly controlled admin assignment" .-> Management
@@ -49,9 +49,9 @@ flowchart TB
 
   subgraph NetworkHub["Network account"]
     TGW["Transit Gateway"]
-    Inspection["Inspection VPC<br/>firewall and routes not yet implemented"]
+    Inspection["Inspection VPC<br/>firewall and routes"]
     Network --> TGW
-    TGW -. "inspection path requires implementation" .-> Inspection
+    TGW -. "inspection requires configured spoke attachments and reviewed allow rules" .-> Inspection
   end
   Shared -->|"Spoke attachment and routes"| TGW
   Dev -->|"Spoke attachment and routes"| TGW

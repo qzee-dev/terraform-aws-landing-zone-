@@ -55,8 +55,9 @@ validates several placeholders, but that is not a substitute for review.
 - GuardDuty and Security Hub use the Security account as delegated admin.
   Config recorders are enabled in each account root, with an organization
   aggregator in Security.
-- Bootstrap attaches a conservative baseline SCP to the five member-account
-  OUs. It blocks leaving the Organization and root access-key creation.
+- Bootstrap attaches a conservative baseline SCP to the Organization root, so
+  member accounts inherit it. It blocks leaving the Organization and root
+  access-key creation; it does not restrict the management account.
 - The network root creates a multi-AZ Network Firewall, Flow and Alert logs,
   an inspection VPC NACL, and separate TGW route tables for spoke-to-inspection
   and inspection-to-spoke traffic.
@@ -73,14 +74,15 @@ validates several placeholders, but that is not a substitute for review.
   Organization in an existing, dedicated management account. Do not run it
   against an existing Organization.
 - Identity Center must already be enabled and connected to one identity source.
-  Terraform creates permission sets and selected group-to-account assignments;
-  it does not configure Entra SAML/SCIM, create IdP users/groups, or sync AD.
+  Terraform creates explicitly configured permission sets and group-to-account
+  assignments; it does not configure Entra SAML/SCIM, create IdP users/groups,
+  or sync AD.
 - The Shared Services AD module creates AWS Managed Microsoft AD for workloads.
   It does not configure Identity Center federation or automatically provide
   user/group synchronization.
-- Only the conservative baseline SCP is attached, to the five member-account
-  OUs. The management account is outside SCP scope. Other sample SCPs are
-  unattached; review, validate, and stage any added policy. See
+- Only the conservative baseline SCP is attached at the Organization root and
+  inherited by member accounts. The management account is outside SCP scope.
+  Other sample SCPs are unattached; review, validate, and stage any added policy. See
   [SCP controls](#9-scps-and-guardrails).
 - GuardDuty enrollment and each AWS Config recorder are configured in the
   selected `aws_region`. `all_regions` on the Config aggregator does not create
@@ -167,9 +169,9 @@ identity source requires a migration/reassignment plan.
    `<APPROVED_SECRET_STORE>` and never in Terraform, shell history, or Git.
 5. Scope provisioning to approved groups. Pilot synchronization and verify
    users, groups, and memberships appear in Identity Center.
-6. Record synchronized group IDs in the management environment's local
-   `terraform.tfvars`. Apply the management environment and verify assignments
-   before announcing AWS access.
+6. Configure reviewed permission-set definitions and group/account assignments
+   in management `terraform.tfvars`. Apply and verify assignments before
+   announcing AWS access.
 
 ### Active Directory sequence and important placement limitation
 
@@ -183,10 +185,11 @@ must be in the same Region as Identity Center.
    management account. Do this before applying the management Terraform root.
 2. Set `identity_center_delegated_admin_account_id` in
    `environments/management/terraform.tfvars` to
-   `<SHARED_SERVICES_ACCOUNT_ID>`. Keep the group IDs empty on this first
-   management apply. The Terraform registers the Shared Services account as
-   the `sso.amazonaws.com` delegated administrator and creates permission sets;
-   empty group IDs intentionally create no account assignments yet. The
+   `<SHARED_SERVICES_ACCOUNT_ID>`. Keep
+   `identity_center_permission_sets` and `identity_center_assignments` empty
+   on this first management apply. The Terraform registers the Shared Services
+   account as the `sso.amazonaws.com` delegated administrator; empty maps
+   intentionally create no permission sets or account assignments. The
    management Terraform role must be authorized to register that Organizations
    delegated administrator.
 3. Deploy `network`, then `shared-services`. In
@@ -224,16 +227,17 @@ must be in the same Region as Identity Center.
      --output table
    ```
 
-8. Fill the five group IDs in management `terraform.tfvars`, then reapply:
+8. Add reviewed permission-set policies and synchronized group IDs with
+   explicit target account IDs in management `terraform.tfvars`, then reapply:
 
    ```sh
    AWS_PROFILE="<MANAGEMENT_DEPLOYER_PROFILE>" \
      scripts/deploy-environment.sh management
    ```
 
-   The management Terraform then assigns SecurityAudit to Security Tooling,
-   NetworkAdmin to Network, Developer to Development, and ReadOnly to Staging
-   and Production. Verify each assignment and test with a non-admin user.
+   The management Terraform creates only the permission sets and assignments
+   declared in those maps. Verify each assignment and test with a non-admin
+   user.
 9. Users open the IAM Identity Center access portal, sign in with their AD
    credentials and the organization's supported MFA flow, and choose the
    assigned account and permission set. Verify MFA support for the chosen AD
@@ -249,22 +253,92 @@ succeeds. It is not automatically federated merely by creating the directory.
 
 ### Provisioned access in this repository
 
-The management root expects synchronized groups and account IDs. Its default
-assignments are:
+The management root creates only the permission sets and group assignments
+provided in `identity_center_permission_sets` and
+`identity_center_assignments`. There are no default assignments or administrator
+grants. A permission set must have at least one valid inline or AWS-managed
+policy. Assignments require an existing synchronized group ID and explicit
+12-digit target account IDs.
 
-| Group placeholder / example group | Permission set | AWS account |
-|---|---|---|
-| `<IDENTITY_CENTER_SECURITY_AUDIT_GROUP_ID>` | `SecurityAudit` (`SecurityAudit` AWS managed policy; read-only) | `<SECURITY_TOOLING_ACCOUNT_ID>` |
-| `<IDENTITY_CENTER_NETWORK_GROUP_ID>` | `NetworkAdmin` (`AmazonVPCFullAccess`; broad, review before use) | `<NETWORK_ACCOUNT_ID>` |
-| `<IDENTITY_CENTER_DEVELOPER_GROUP_ID>` | `Developer` (`PowerUserAccess`; broad, use in development only) | `<DEVELOPMENT_ACCOUNT_ID>` |
-| `<IDENTITY_CENTER_STAGE_READONLY_GROUP_ID>` | `ReadOnly` | `<STAGING_ACCOUNT_ID>` |
-| `<IDENTITY_CENTER_PROD_READONLY_GROUP_ID>` | `ReadOnly` | `<PRODUCTION_ACCOUNT_ID>` |
-| Optional `<IDENTITY_CENTER_PLATFORM_ADMIN_GROUP_ID>` | `AWSAdministratorAccess`, 1-hour session | Management account only; Terraform assignment is disabled when the input is empty |
+For example, after replacing the group and account placeholders, a narrowly
+scoped initial audit set can be configured as:
 
-Review broad managed policies and replace with tailored least-privilege
-permissions before production use. Production write access is not provisioned
-here; prefer CI/CD roles with approvals and short sessions. Never make a human
-group a shared root user.
+```hcl
+identity_center_permission_sets = {
+  AuditReadOnly = {
+    description         = "Read-only security audit access"
+    session_duration    = "PT4H"
+    managed_policy_arns = toset(["arn:aws:iam::aws:policy/SecurityAudit"])
+    inline_policy_json  = ""
+  }
+}
+
+identity_center_assignments = {
+  auditors_security = {
+    permission_set_name = "AuditReadOnly"
+    principal_id        = "<SYNCHRONIZED_AUDIT_GROUP_ID>"
+    target_account_ids  = toset(["<SECURITY_ACCOUNT_ID>"])
+  }
+}
+```
+
+Extend the catalog with separate `OrgReadOnly`, `SecurityAdmin`,
+`NetworkAdmin`, `PlatformAdmin`, `DeveloperNonProd`, `DeployNonProd`,
+`ProductionReadOnly`, `ProductionOperator`, `IncidentResponse`, and
+`BillingReadOnly` sets as approved. Use inline policies for owned-service
+write access; scope actions and resource ARNs to the service/team. Do not use
+`AdministratorAccess`, `PowerUserAccess`, or `AmazonVPCFullAccess` as generic
+defaults. Keep production write eligible and approval-gated.
+
+Terraform does not create Identity Center users/groups or configure the
+external identity provider. Record the approver/ticket and review cadence
+alongside the assignment register.
+
+### GitHub Actions and target deployment roles
+
+The Shared Services root creates one GitHub OIDC provider and supports
+independent pipeline roles in `github_pipelines`. Give each workflow its own
+role, exact `repo:<org>/<repo>:...` subjects, and exact target role ARNs;
+wildcard subjects are rejected. Each role receives only `sts:AssumeRole` for
+the target ARNs listed for that pipeline.
+
+The Development, Staging, and Production roots create target roles only when
+`deployment_pipeline_role_arn` and a valid reviewed
+`deployment_permissions_policy_json` are supplied. Each target role trusts the
+exact pipeline role ARN, not the whole Shared Services account.
+
+Provision in this order:
+
+1. Apply Shared Services with the approved exact OIDC subjects for each
+   pipeline and obtain the matching entry from the
+   `github_actions_pipeline_role_arns` output map.
+2. Configure and apply each target environment with that ARN and its
+   resource-scoped policy. Keep Production disabled until required GitHub
+   environment reviewers and branch/deployment protections are active.
+3. Capture each `deployment_role_arn` output and add exact ARNs to the
+   corresponding pipeline's `target_deployment_role_arns` in
+   `github_pipelines` in Shared Services, then re-apply it.
+4. Ensure GitHub workflows grant only `id-token: write` and required
+   repository permissions. OIDC does not provide network reachability to a
+   private EKS endpoint; use an approved private runner/connectivity path.
+
+Network and Shared Services administrative automation roles require their own
+reviewed role and policy design. The Networking root can create
+`NetworkAutomationRole`, and Shared Services can create
+`PlatformAutomationRole`, each with an exact pipeline-role trust and a
+separately supplied policy. Do not broaden workload deployment roles to cover
+these accounts.
+
+### Break-glass alerts
+
+Every environment root deploys local EventBridge rules for root console
+sign-ins, sensitive IAM changes, and Organizations policy changes. Set
+`break_glass_alert_emails` in each environment's local tfvars; SNS email
+subscriptions must be confirmed. Set
+`break_glass_emergency_role_arns` to the exact emergency role ARNs in that
+account to enable AssumeRole alerts. These alerts do not replace independent
+credential custody, root MFA, approvals, incident records, or recovery
+exercises.
 
 ### Joiner, mover, leaver
 
@@ -294,7 +368,8 @@ group a shared root user.
    Region constraints, CIDRs, DNS, on-premises routes, and account email aliases.
 6. Define unique controlled email aliases for each new member account. Define
    one existing, unique source role for each environment's state backend.
-7. Install Terraform `>= 1.10`, AWS CLI, and `jq`; configure MFA-protected
+7. Install Terraform `>= 1.10` and AWS CLI; this repository pins the AWS
+   provider to `5.100.0`. Install `jq`; configure MFA-protected
    bootstrap credentials. Confirm the current identity is in
    `<MANAGEMENT_ACCOUNT_ID>`. The management Terraform execution role also
    needs reviewed Organizations delegation permissions and the IAM Identity
@@ -377,11 +452,12 @@ that bootstrap.
    cp environments/management/terraform.tfvars.example environments/management/terraform.tfvars
    ```
 
-2. Replace each placeholder using actual bootstrap outputs, Identity Center
-   group IDs, network-approved values, and existing execution role ARNs. The
-   management root needs account IDs for security, network, dev, stage, and
-   prod plus the synchronized group IDs listed in [Identity Center access](#provisioned-access-in-this-repository).
-   Shared Services needs `<AD_DNS_DOMAIN_NAME>` in `ad_directory_name`.
+2. Replace each placeholder using actual bootstrap outputs, synchronized
+   Identity Center group IDs, network-approved values, and existing execution
+   role ARNs. The management root needs the Security account and delegated
+   Identity Center account IDs; group/account assignments are configured in
+   the access maps after policies are reviewed. Shared Services needs
+   `<AD_DNS_DOMAIN_NAME>` in `ad_directory_name`.
    The security root needs `<MANAGEMENT_ACCOUNT_ID>` for its cross-account
    audit role trust.
 3. Supply `ad_password` and `db_password` as `TF_VAR_ad_password` and
@@ -408,9 +484,10 @@ Recommended order:
    Set the same `<AWS_REGION>` used by management, and capture
    `cloudtrail_bucket_name` and `cloudtrail_kms_key_arn`.
 2. Put those outputs in `management/terraform.tfvars`, configure real account
-   IDs and empty group IDs, then apply `management`. This creates the
-   organization trail and registers Security as the GuardDuty, Security Hub,
-   and Config delegated administrator.
+   IDs, and leave the Identity Center permission-set and assignment maps empty
+   until policies and synchronized group IDs are reviewed. Apply `management`.
+   This creates the organization trail and registers Security as the GuardDuty,
+   Security Hub, and Config delegated administrator.
 3. Apply `security` next. It enables GuardDuty organization enrollment,
    associates a Security Hub central policy with the Organizations root, and
    creates the Config aggregator. Verify account and Region coverage in the
@@ -419,9 +496,9 @@ Recommended order:
    The network state creates the firewall and fail-closed routing, but no spoke
    attachment is associated until its ID is supplied.
 5. Apply `shared-services` to create the directory, DNS, and TGW attachment.
-   Follow
-   the [AD connection steps](#active-directory-sequence-and-important-placement-limitation),
-   synchronize groups, fill group IDs, and apply `management` again.
+   Follow the [AD connection steps](#active-directory-sequence-and-important-placement-limitation),
+   synchronize groups, configure reviewed permission sets/assignments, and
+   apply `management` again.
 6. Apply `workload-dev`, then `workload-stage`.
 7. Apply `workload-prod` only after all production gates pass.
 8. Apply `sandbox` as required.
@@ -606,6 +683,9 @@ each account. Do not place application workloads in the management account.
   cost. Design symmetric return paths and avoid centralized egress hairpins
   unless required by policy.
 - Check non-overlapping CIDRs across VPCs, on-premises, and acquisitions.
+- Use the [CIDR Allocation Registry](CIDR-ALLOCATION-REGISTRY.md) to review
+  repository-known ranges and the allocation approval process. It is a
+  planning reference, not confirmation of live deployment or approval.
 - Measure application p50/p95/p99 and VPC Flow Logs before and after routing
   changes; test failover and cross-AZ paths before production.
 
@@ -642,12 +722,11 @@ restrict the Organizations management account, and generally do not restrict
 service-linked roles. They can still block critical member-account changes.
 Do not attach unreviewed deny policies to the Organization root.
 
-The bootstrap attaches `baseline-scp.json` to the Security, Infrastructure,
-Production, Non-Production, and Sandbox OUs (not the Organization root or
-management account). It denies `organizations:LeaveOrganization` and denies
-`iam:CreateAccessKey` when the principal is an account root user. These are
-member-account guardrails; moving an account between OUs changes its inherited
-SCPs. Confirm the baseline in the Organizations console after bootstrap.
+The bootstrap attaches `baseline-scp.json` at the Organization root. It is
+inherited by member accounts, but SCPs do not restrict the management account.
+The policy denies `organizations:LeaveOrganization` and
+`iam:CreateAccessKey` when the principal is an account root user. Confirm the
+baseline in the Organizations console after bootstrap.
 
 The repository also has three optional sample JSON policies:
 

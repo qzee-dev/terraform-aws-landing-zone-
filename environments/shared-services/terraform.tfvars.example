@@ -13,3 +13,13 @@ transit_route_cidrs = [
 ad_password = "<INJECT_FROM_SECRET_MANAGER>"
 ad_directory_name = "<AD_DNS_DOMAIN_NAME>"
 dns_zone_name     = "<PRIVATE_DNS_ZONE_NAME>"
+
+# Configure each workflow separately with its exact subject and target roles.
+github_pipelines = {}
+create_github_oidc_provider = true
+existing_github_oidc_provider_arn = ""
+platform_pipeline_role_arn         = ""
+platform_automation_policy_json    = ""
+
+break_glass_alert_emails         = []
+break_glass_emergency_role_arns = []

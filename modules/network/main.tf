@@ -1,5 +1,12 @@
 data "aws_availability_zones" "available" {
   state = "available"
+
+  lifecycle {
+    postcondition {
+      condition     = length(self.names) >= length(local.subnet_indices)
+      error_message = "The selected AWS region must have at least three available Availability Zones."
+    }
+  }
 }
 
 resource "aws_vpc" "this" {
@@ -19,7 +26,7 @@ resource "aws_vpc" "this" {
 
 locals {
   subnet_placements = {
-    for placement in setproduct(keys(var.vpcs), range(2)) :
+    for placement in setproduct(keys(var.vpcs), local.subnet_indices) :
     "${placement[0]}-${placement[1]}" => {
       vpc_name = placement[0]
       index    = placement[1]

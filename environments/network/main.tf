@@ -1,6 +1,13 @@
 terraform {
   required_version = ">= 1.10.0"
   backend "s3" {}
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "= 5.100.0"
+    }
+  }
 }
 
 provider "aws" {
@@ -289,4 +296,14 @@ resource "aws_ec2_transit_gateway_route_table_propagation" "spokes_to_inspection
 
 module "config_recorder" {
   source = "../../modules/config-recorder"
+}
+
+module "network_automation_role" {
+  count  = var.network_automation_pipeline_role_arn == "" ? 0 : 1
+  source = "../../modules/cross-account-deployment-role"
+
+  role_name                 = "NetworkAutomationRole"
+  description               = "Network automation role trusted by its exact Shared Services pipeline role."
+  trusted_pipeline_role_arn = var.network_automation_pipeline_role_arn
+  permissions_policy_json   = var.network_automation_policy_json
 }

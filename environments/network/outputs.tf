@@ -16,3 +16,8 @@ output "inspection_firewall_endpoint_ids" {
     availability_zone => endpoint_id
   }
 }
+
+output "network_automation_role_arn" {
+  description = "Network automation role ARN; empty when disabled."
+  value       = try(module.network_automation_role[0].role_arn, "")
+}

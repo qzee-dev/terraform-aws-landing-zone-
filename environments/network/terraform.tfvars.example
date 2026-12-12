@@ -10,6 +10,8 @@ inspection_stateful_allow_rules = [
   # Add reviewed Suricata rules; with none, the firewall denies all transit traffic.
 ]
 network_firewall_log_retention_days = 365
+network_automation_pipeline_role_arn = ""
+network_automation_policy_json       = ""
 
 # After applying each spoke root, add its output here and re-apply the network root.
 transit_gateway_spoke_attachment_ids = {}
@@ -21,3 +23,6 @@ transit_gateway_spoke_account_ids = [
   "<STAGING_ACCOUNT_ID>",
   "<PRODUCTION_ACCOUNT_ID>"
 ]
+
+break_glass_alert_emails         = []
+break_glass_emergency_role_arns = []

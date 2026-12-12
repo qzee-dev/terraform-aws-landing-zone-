@@ -1,5 +1,12 @@
 data "aws_availability_zones" "available" {
   state = "available"
+
+  lifecycle {
+    postcondition {
+      condition     = length(self.names) >= 3
+      error_message = "The selected AWS region must have at least three available Availability Zones."
+    }
+  }
 }
 
 resource "aws_vpc" "prod" {
@@ -16,7 +23,7 @@ resource "aws_vpc" "prod" {
 }
 
 resource "aws_subnet" "app" {
-  count                   = 2
+  count                   = 3
   vpc_id                  = aws_vpc.prod.id
   cidr_block              = cidrsubnet(aws_vpc.prod.cidr_block, 8, count.index + 10)
   availability_zone       = data.aws_availability_zones.available.names[count.index]
@@ -28,7 +35,7 @@ resource "aws_subnet" "app" {
 }
 
 resource "aws_subnet" "db" {
-  count                   = 2
+  count                   = 3
   vpc_id                  = aws_vpc.prod.id
   cidr_block              = cidrsubnet(aws_vpc.prod.cidr_block, 8, count.index + 20)
   availability_zone       = data.aws_availability_zones.available.names[count.index]

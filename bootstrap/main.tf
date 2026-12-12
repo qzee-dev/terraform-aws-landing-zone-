@@ -6,7 +6,7 @@ terraform {
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = "~> 5.0"
+      version = "= 5.100.0"
     }
   }
 }
@@ -69,16 +69,8 @@ resource "aws_organizations_policy" "baseline" {
 }
 
 resource "aws_organizations_policy_attachment" "baseline" {
-  for_each = {
-    security          = aws_organizations_organizational_unit.security.id
-    infrastructure    = aws_organizations_organizational_unit.infrastructure.id
-    workloads_prod    = aws_organizations_organizational_unit.workloads_prod.id
-    workloads_nonprod = aws_organizations_organizational_unit.workloads_nonprod.id
-    sandbox           = aws_organizations_organizational_unit.sandbox.id
-  }
-
   policy_id = aws_organizations_policy.baseline.id
-  target_id = each.value
+  target_id = aws_organizations_organization.this.roots[0].id
 }
 
 resource "aws_organizations_account" "log_archive" {

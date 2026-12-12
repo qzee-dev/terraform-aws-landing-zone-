@@ -1,6 +1,13 @@
 terraform {
   required_version = ">= 1.10.0"
   backend "s3" {}
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "= 5.100.0"
+    }
+  }
 }
 
 provider "aws" {
@@ -28,7 +35,7 @@ module "active_directory" {
 
   directory_name = var.ad_directory_name
   vpc_id         = module.shared_services.vpc_ids["shared_services"]
-  subnet_ids     = module.shared_services.subnet_ids["shared_services"]
+  subnet_ids     = slice(module.shared_services.subnet_ids["shared_services"], 0, 2)
   password       = var.ad_password
 }
 
@@ -88,4 +95,39 @@ module "transit_gateway_spoke" {
 
 module "config_recorder" {
   source = "../../modules/config-recorder"
+}
+
+resource "aws_iam_openid_connect_provider" "github" {
+  count = length(var.github_pipelines) > 0 && var.create_github_oidc_provider ? 1 : 0
+
+  url             = "https://token.actions.githubusercontent.com"
+  client_id_list  = ["sts.amazonaws.com"]
+  thumbprint_list = var.github_oidc_thumbprints
+}
+
+locals {
+  github_oidc_provider_arn = var.create_github_oidc_provider ? try(
+    aws_iam_openid_connect_provider.github[0].arn,
+    ""
+  ) : var.existing_github_oidc_provider_arn
+}
+
+module "github_actions" {
+  for_each = var.github_pipelines
+  source   = "../../modules/github-actions"
+
+  role_name                   = each.value.role_name
+  oidc_provider_arn           = local.github_oidc_provider_arn
+  allowed_subjects            = each.value.allowed_subjects
+  target_deployment_role_arns = each.value.target_deployment_role_arns
+}
+
+module "platform_automation_role" {
+  count  = var.platform_pipeline_role_arn == "" ? 0 : 1
+  source = "../../modules/cross-account-deployment-role"
+
+  role_name                 = "PlatformAutomationRole"
+  description               = "Shared Services platform automation role trusted by its exact GitHub pipeline role."
+  trusted_pipeline_role_arn = var.platform_pipeline_role_arn
+  permissions_policy_json   = var.platform_automation_policy_json
 }

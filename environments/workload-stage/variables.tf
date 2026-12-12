@@ -37,3 +37,23 @@ variable "transit_route_cidrs" {
   description = "Approved internal or on-premises CIDRs routed to the Transit Gateway."
   type        = set(string)
 }
+
+variable "deployment_pipeline_role_arn" {
+  description = "Exact Shared Services pipeline role ARN; leave empty to keep the target deployment role disabled."
+  type        = string
+  default     = ""
+
+  validation {
+    condition = var.deployment_pipeline_role_arn == "" || (
+      can(regex("^arn:aws:iam::[0-9]{12}:role/.+$", var.deployment_pipeline_role_arn)) &&
+      can(jsondecode(var.deployment_permissions_policy_json))
+    )
+    error_message = "When enabling the deployment role, provide the exact pipeline role ARN and a valid least-privilege policy."
+  }
+}
+
+variable "deployment_permissions_policy_json" {
+  description = "Reviewed target-account deployment policy JSON; scope actions and resources to this staging workload."
+  type        = string
+  default     = ""
+}

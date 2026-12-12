@@ -4,3 +4,5 @@ terraform_role_arn  = "<ARN_OF_SANDBOX_TERRAFORM_EXECUTION_ROLE>"
 transit_gateway_id = "<TRANSIT_GATEWAY_ID_FROM_NETWORK_OUTPUT>"
 transit_route_cidrs = ["10.30.0.0/16", "10.40.0.0/16"]
 vpc_cidr           = "10.80.0.0/16"
+break_glass_alert_emails         = []
+break_glass_emergency_role_arns = []

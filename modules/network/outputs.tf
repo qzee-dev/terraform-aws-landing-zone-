@@ -5,7 +5,7 @@ output "vpc_ids" {
 output "subnet_ids" {
   value = {
     for name in keys(var.vpcs) : name => [
-      for index in range(2) : aws_subnet.private["${name}-${index}"].id
+      for index in local.subnet_indices : aws_subnet.private["${name}-${index}"].id
     ]
   }
 }
@@ -13,7 +13,7 @@ output "subnet_ids" {
 output "subnet_availability_zones" {
   value = {
     for name in keys(var.vpcs) : name => [
-      for index in range(2) : aws_subnet.private["${name}-${index}"].availability_zone
+      for index in local.subnet_indices : aws_subnet.private["${name}-${index}"].availability_zone
     ]
   }
 }

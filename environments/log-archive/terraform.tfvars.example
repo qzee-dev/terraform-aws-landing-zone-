@@ -8,3 +8,5 @@ log_bucket_prefix = "<UNIQUE_LOWERCASE_LOG_BUCKET_PREFIX>"
 
 # Keep 0 until legal/audit owners approve a retention period; then set an integer >= 90.
 cloudtrail_log_retention_days = 0
+break_glass_alert_emails         = []
+break_glass_emergency_role_arns = []

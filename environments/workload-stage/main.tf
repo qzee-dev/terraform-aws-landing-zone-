@@ -1,6 +1,13 @@
 terraform {
   required_version = ">= 1.10.0"
   backend "s3" {}
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "= 5.100.0"
+    }
+  }
 }
 
 provider "aws" {
@@ -28,4 +35,14 @@ module "transit_gateway_spoke" {
 
 module "config_recorder" {
   source = "../../modules/config-recorder"
+}
+
+module "pipeline_deployment_role" {
+  count  = var.deployment_pipeline_role_arn == "" ? 0 : 1
+  source = "../../modules/cross-account-deployment-role"
+
+  role_name                 = "GitHubStagingDeploymentRole"
+  description               = "Staging deployment role trusted by the approved Shared Services pipeline."
+  trusted_pipeline_role_arn = var.deployment_pipeline_role_arn
+  permissions_policy_json   = var.deployment_permissions_policy_json
 }
