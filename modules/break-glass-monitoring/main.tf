@@ -1,7 +1,14 @@
 data "aws_caller_identity" "current" {}
 
 resource "aws_sns_topic" "alerts" {
-  name = var.topic_name
+  name              = var.topic_name
+  kms_master_key_id = aws_kms_key.alerts.id
+}
+
+resource "aws_kms_key" "alerts" {
+  description             = "Break-glass alert SNS KMS key"
+  enable_key_rotation     = true
+  deletion_window_in_days = 30
 }
 
 resource "aws_cloudwatch_event_rule" "root_sign_in" {

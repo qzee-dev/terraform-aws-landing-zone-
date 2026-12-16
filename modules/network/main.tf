@@ -24,6 +24,20 @@ resource "aws_vpc" "this" {
   }
 }
 
+resource "aws_default_security_group" "this" {
+  for_each = aws_vpc.this
+
+  vpc_id = each.value.id
+
+  ingress = []
+  egress  = []
+
+  tags = {
+    Name        = "${each.key}-default-sg"
+    Environment = each.value.tags.Environment
+  }
+}
+
 locals {
   subnet_placements = {
     for placement in setproduct(keys(var.vpcs), local.subnet_indices) :

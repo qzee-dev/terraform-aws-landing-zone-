@@ -1,6 +1,6 @@
 resource "aws_ec2_transit_gateway" "this" {
   description                     = "Enterprise core TGW"
-  auto_accept_shared_attachments  = "enable"
+  auto_accept_shared_attachments  = "disable"
   default_route_table_association = "disable"
   default_route_table_propagation = "disable"
 

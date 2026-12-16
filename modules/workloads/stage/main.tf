@@ -22,6 +22,18 @@ resource "aws_vpc" "stage" {
   }
 }
 
+resource "aws_default_security_group" "stage" {
+  vpc_id = aws_vpc.stage.id
+
+  ingress = []
+  egress  = []
+
+  tags = {
+    Name        = "stage-default-sg"
+    Environment = "Stage"
+  }
+}
+
 resource "aws_subnet" "app" {
   count                   = 3
   vpc_id                  = aws_vpc.stage.id

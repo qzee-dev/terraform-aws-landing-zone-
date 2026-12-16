@@ -20,6 +20,7 @@ resource "aws_flow_log" "vpc" {
 resource "aws_cloudwatch_log_group" "vpc_flow_logs" {
   name              = "/aws/vpc/flow-logs"
   retention_in_days = 365
+  kms_key_id        = aws_kms_key.vpc_flow_logs.arn
 
   tags = {
     Name        = "vpc-flow-logs"
@@ -27,6 +28,12 @@ resource "aws_cloudwatch_log_group" "vpc_flow_logs" {
     Compliance  = "HIPAA"
     Automation  = "Terraform"
   }
+}
+
+resource "aws_kms_key" "vpc_flow_logs" {
+  description             = "VPC flow log CloudWatch KMS key"
+  enable_key_rotation     = true
+  deletion_window_in_days = 30
 }
 
 resource "aws_iam_role" "vpc_flow_logs" {
@@ -62,7 +69,10 @@ resource "aws_iam_role_policy" "vpc_flow_logs" {
           "logs:DescribeLogGroups",
           "logs:DescribeLogStreams"
         ]
-        Resource = "*"
+        Resource = [
+          aws_cloudwatch_log_group.vpc_flow_logs.arn,
+          "${aws_cloudwatch_log_group.vpc_flow_logs.arn}:*",
+        ]
       }
     ]
   })

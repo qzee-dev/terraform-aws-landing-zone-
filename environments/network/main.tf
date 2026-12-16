@@ -130,6 +130,11 @@ resource "aws_networkfirewall_rule_group" "inspection" {
   name     = "inspection-default-deny"
   type     = "STATEFUL"
 
+  encryption_configuration {
+    type   = "CUSTOMER_KMS"
+    key_id = aws_kms_key.network_firewall.arn
+  }
+
   rules = join("\n", concat(
     var.inspection_stateful_allow_rules,
     ["drop ip any any -> any any (msg:\"Default deny\"; sid:900000001; rev:1;)"],
@@ -144,6 +149,11 @@ resource "aws_networkfirewall_rule_group" "inspection" {
 
 resource "aws_networkfirewall_firewall_policy" "inspection" {
   name = "inspection-policy"
+
+  encryption_configuration {
+    type   = "CUSTOMER_KMS"
+    key_id = aws_kms_key.network_firewall.arn
+  }
 
   firewall_policy {
     stateless_default_actions          = ["aws:forward_to_sfe"]
@@ -175,6 +185,10 @@ resource "aws_networkfirewall_firewall" "inspection" {
   delete_protection                 = true
   firewall_policy_change_protection = true
   subnet_change_protection          = true
+  encryption_configuration {
+    type   = "CUSTOMER_KMS"
+    key_id = aws_kms_key.network_firewall.arn
+  }
 
   dynamic "subnet_mapping" {
     for_each = aws_subnet.inspection_firewall
@@ -250,11 +264,19 @@ resource "aws_route" "firewall_to_spokes" {
 resource "aws_cloudwatch_log_group" "network_firewall_flow" {
   name              = "/aws/network-firewall/inspection/flow"
   retention_in_days = var.network_firewall_log_retention_days
+  kms_key_id        = aws_kms_key.network_firewall.arn
 }
 
 resource "aws_cloudwatch_log_group" "network_firewall_alert" {
   name              = "/aws/network-firewall/inspection/alert"
   retention_in_days = var.network_firewall_log_retention_days
+  kms_key_id        = aws_kms_key.network_firewall.arn
+}
+
+resource "aws_kms_key" "network_firewall" {
+  description             = "Network Firewall and CloudWatch KMS key"
+  enable_key_rotation     = true
+  deletion_window_in_days = 30
 }
 
 resource "aws_networkfirewall_logging_configuration" "inspection" {

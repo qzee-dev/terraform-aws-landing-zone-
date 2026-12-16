@@ -55,6 +55,50 @@ resource "aws_cloudtrail" "organization" {
   is_multi_region_trail         = true
   include_global_service_events = true
   enable_log_file_validation    = true
+  cloud_watch_logs_group_arn    = "${aws_cloudwatch_log_group.organization_trail.arn}:*"
+  cloud_watch_logs_role_arn     = aws_iam_role.cloudtrail_cloudwatch.arn
+  sns_topic_name                = aws_sns_topic.organization_trail.name
+}
+
+resource "aws_cloudwatch_log_group" "organization_trail" {
+  name              = "/aws/cloudtrail/organization"
+  retention_in_days = 365
+  kms_key_id        = var.log_archive_kms_key_arn
+}
+
+resource "aws_iam_role" "cloudtrail_cloudwatch" {
+  name = "OrganizationCloudTrailCloudWatchRole"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Service = "cloudtrail.amazonaws.com" }
+      Action    = "sts:AssumeRole"
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "cloudtrail_cloudwatch" {
+  name = "OrganizationCloudTrailCloudWatchPolicy"
+  role = aws_iam_role.cloudtrail_cloudwatch.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Action = [
+        "logs:CreateLogStream",
+        "logs:PutLogEvents",
+      ]
+      Resource = "${aws_cloudwatch_log_group.organization_trail.arn}:*"
+    }]
+  })
+}
+
+resource "aws_sns_topic" "organization_trail" {
+  name              = "organization-trail-notifications"
+  kms_master_key_id = var.log_archive_kms_key_arn
 }
 
 module "config_recorder" {

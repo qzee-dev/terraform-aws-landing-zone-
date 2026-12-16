@@ -22,6 +22,18 @@ resource "aws_vpc" "dev" {
   }
 }
 
+resource "aws_default_security_group" "dev" {
+  vpc_id = aws_vpc.dev.id
+
+  ingress = []
+  egress  = []
+
+  tags = {
+    Name        = "${lower(var.environment)}-default-sg"
+    Environment = var.environment
+  }
+}
+
 resource "aws_subnet" "app" {
   count                   = 3
   vpc_id                  = aws_vpc.dev.id

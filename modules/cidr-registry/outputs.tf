@@ -51,4 +51,9 @@ output "validation_errors" {
 output "is_valid" {
   description = "Whether the registry passed overlap and containment validation."
   value       = length(local.validation_errors) == 0
+
+  precondition {
+    condition     = length(local.validation_errors) == 0
+    error_message = "CIDR registry validation failed: ${join("; ", local.validation_errors)}"
+  }
 }

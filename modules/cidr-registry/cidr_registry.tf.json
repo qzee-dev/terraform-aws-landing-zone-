@@ -1,0 +1,425 @@
+{
+    "locals": [
+        {
+            "accounts": {
+                "development": {
+                    "account_id": null,
+                    "environment": "development",
+                    "lifecycle": "active",
+                    "name": "Development",
+                    "purpose": "Development workloads",
+                    "region": "global",
+                    "status": "configured"
+                },
+                "log_archive": {
+                    "account_id": null,
+                    "environment": "log-archive",
+                    "lifecycle": "active",
+                    "name": "Log Archive",
+                    "purpose": "Centralized log retention",
+                    "region": "global",
+                    "status": "configured"
+                },
+                "management": {
+                    "account_id": null,
+                    "environment": "management",
+                    "lifecycle": "active",
+                    "name": "Management",
+                    "purpose": "AWS Organizations and landing-zone management",
+                    "region": "global",
+                    "status": "configured"
+                },
+                "networking": {
+                    "account_id": null,
+                    "environment": "network",
+                    "lifecycle": "active",
+                    "name": "Networking",
+                    "purpose": "Transit Gateway and network inspection",
+                    "region": "global",
+                    "status": "configured"
+                },
+                "production": {
+                    "account_id": null,
+                    "environment": "production",
+                    "lifecycle": "active",
+                    "name": "Production",
+                    "purpose": "Production workloads",
+                    "region": "global",
+                    "status": "configured"
+                },
+                "sandbox": {
+                    "account_id": null,
+                    "environment": "sandbox",
+                    "lifecycle": "active",
+                    "name": "Sandbox",
+                    "purpose": "Isolated experimentation",
+                    "region": "global",
+                    "status": "configured"
+                },
+                "security": {
+                    "account_id": null,
+                    "environment": "security",
+                    "lifecycle": "active",
+                    "name": "Security",
+                    "purpose": "Security tooling and controls",
+                    "region": "global",
+                    "status": "configured"
+                },
+                "shared_services": {
+                    "account_id": null,
+                    "environment": "shared-services",
+                    "lifecycle": "active",
+                    "name": "Shared Services",
+                    "purpose": "Directory, DNS, and shared infrastructure",
+                    "region": "global",
+                    "status": "configured"
+                },
+                "staging": {
+                    "account_id": null,
+                    "environment": "staging",
+                    "lifecycle": "active",
+                    "name": "Staging",
+                    "purpose": "Pre-production workloads",
+                    "region": "global",
+                    "status": "configured"
+                }
+            },
+            "available_ranges": {},
+            "cidr_metrics": "${{\n    for key, cidr in merge(\n      { for key, vpc in local.vpcs : vpc.cidr =\u003e vpc.cidr if vpc.cidr != null },\n      { for key, subnet in local.subnets : subnet.cidr =\u003e subnet.cidr },\n      { for key, external in local.external_networks : external.cidr =\u003e external.cidr },\n      { for key, reserved in local.reserved_ranges : reserved.cidr =\u003e reserved.cidr },\n      ) : key =\u003e {\n      cidr = cidr\n      start = floor(\n        (\n          tonumber(split(\".\", split(\"/\", cidr)[0])[0]) * 16777216 +\n          tonumber(split(\".\", split(\"/\", cidr)[0])[1]) * 65536 +\n          tonumber(split(\".\", split(\"/\", cidr)[0])[2]) * 256 +\n          tonumber(split(\".\", split(\"/\", cidr)[0])[3])\n        ) / pow(2, 32 - tonumber(split(\"/\", cidr)[1]))\n      ) * pow(2, 32 - tonumber(split(\"/\", cidr)[1]))\n      end = (\n        floor(\n          (\n            tonumber(split(\".\", split(\"/\", cidr)[0])[0]) * 16777216 +\n            tonumber(split(\".\", split(\"/\", cidr)[0])[1]) * 65536 +\n            tonumber(split(\".\", split(\"/\", cidr)[0])[2]) * 256 +\n            tonumber(split(\".\", split(\"/\", cidr)[0])[3])\n          ) / pow(2, 32 - tonumber(split(\"/\", cidr)[1]))\n        ) + 1\n      ) * pow(2, 32 - tonumber(split(\"/\", cidr)[1])) - 1\n    }\n  }}",
+            "enterprise_boundaries": {
+                "private_ipv4": {
+                    "approval": "Repository planning boundary; live-space approval not verified",
+                    "cidr": "10.0.0.0/8",
+                    "environment": "all",
+                    "owner": "Enterprise Network",
+                    "purpose": "Enterprise private IPv4 allocation boundary",
+                    "region": "global",
+                    "status": "configured"
+                }
+            },
+            "exact_duplicate_conflicts": "${distinct(flatten([\n    for i, first in concat(local.vpc_entries, local.subnet_entries) : [\n      for j, second in concat(local.vpc_entries, local.subnet_entries) :\n      j \u003e i \u0026\u0026 first.cidr == second.cidr\n      ? \"Exact duplicate CIDR ${first.cidr} used by ${first.key} and ${second.key}\"\n      : \"\"\n    ]\n  ]))}",
+            "external_conflicts": "${distinct(flatten([\n    for external_key, external in local.external_networks : [\n      for vpc_key, vpc in local.vpcs :\n      (\n        local.cidr_metrics[external.cidr].start \u003c= local.cidr_metrics[vpc.cidr].end \u0026\u0026\n        local.cidr_metrics[vpc.cidr].start \u003c= local.cidr_metrics[external.cidr].end\n      )\n      ? \"External network ${external.cidr} (${external_key}) overlaps VPC ${vpc.cidr} (${vpc_key})\"\n      : \"\"\n      if vpc.cidr != null\n    ]\n  ]))}",
+            "external_networks": {
+                "route_destination_10_30": {
+                    "approval": "Ownership and deployment not verified",
+                    "cidr": "10.30.0.0/16",
+                    "connection": "transit_gateway_or_hybrid",
+                    "lifecycle": "unverified",
+                    "name": "Unverified route destination",
+                    "owner": "not-recorded",
+                    "purpose": "Referenced as a Transit Gateway route destination",
+                    "region": "not-recorded",
+                    "source": "Shared Services and spoke environment route examples",
+                    "status": "proposed"
+                }
+            },
+            "reserved_conflicts": "${distinct(concat(\n    flatten([\n      for reserved_key, reserved in local.reserved_ranges : [\n        for vpc_key, vpc in local.vpcs :\n        local.cidr_metrics[reserved.cidr].start \u003c= local.cidr_metrics[vpc.cidr].end \u0026\u0026\n        local.cidr_metrics[vpc.cidr].start \u003c= local.cidr_metrics[reserved.cidr].end\n        ? \"Reserved range ${reserved.cidr} (${reserved_key}) conflicts with VPC ${vpc.cidr} (${vpc_key})\"\n        : \"\"\n        if vpc.cidr != null\n      ]\n    ]),\n    flatten([\n      for reserved_key, reserved in local.reserved_ranges : [\n        for subnet_key, subnet in local.subnets :\n        local.cidr_metrics[reserved.cidr].start \u003c= local.cidr_metrics[subnet.cidr].end \u0026\u0026\n        local.cidr_metrics[subnet.cidr].start \u003c= local.cidr_metrics[reserved.cidr].end\n        ? \"Reserved range ${reserved.cidr} (${reserved_key}) conflicts with subnet ${subnet.cidr} (${subnet_key})\"\n        : \"\"\n      ]\n    ]),\n    flatten([\n      for reserved_key, reserved in local.reserved_ranges : [\n        for external_key, external in local.external_networks :\n        local.cidr_metrics[reserved.cidr].start \u003c= local.cidr_metrics[external.cidr].end \u0026\u0026\n        local.cidr_metrics[external.cidr].start \u003c= local.cidr_metrics[reserved.cidr].end\n        ? \"Reserved range ${reserved.cidr} (${reserved_key}) conflicts with external network ${external.cidr} (${external_key})\"\n        : \"\"\n      ]\n    ]),\n  ))}",
+            "reserved_ranges": {},
+            "status_definitions": {
+                "available": "Checked against all known allocations and connected networks",
+                "configured": "Present in repository configuration; deployment status unverified",
+                "deployed": "Confirmed by live AWS inventory or approved state evidence",
+                "proposed": "A planning candidate or unverified route; not approved",
+                "reserved": "Approved for a specific future allocation and protected from assignment"
+            },
+            "subnet_containment_conflicts": "${distinct(flatten([\n    for subnet_key, subnet in local.subnets : [\n      for vpc_key, vpc in local.vpcs :\n      !(\n        local.cidr_metrics[vpc.cidr].start \u003c= local.cidr_metrics[subnet.cidr].start \u0026\u0026\n        local.cidr_metrics[subnet.cidr].end \u003c= local.cidr_metrics[vpc.cidr].end\n      )\n      ? \"Subnet ${subnet.cidr} (${subnet_key}) is outside parent VPC ${vpc.cidr} (${vpc_key})\"\n      : \"\"\n      if vpc.name == subnet.vpc \u0026\u0026 vpc.cidr != null\n    ]\n  ]))}",
+            "subnet_entries": "${[\n    for key, subnet in local.subnets : {\n      key     = key\n      account = subnet.account\n      cidr    = subnet.cidr\n      status  = subnet.status\n    }\n  ]}",
+            "subnet_overlap_conflicts": "${distinct(flatten([\n    for i, first in local.subnet_entries : [\n      for j, second in local.subnet_entries :\n      j \u003e i \u0026\u0026 (\n        local.cidr_metrics[first.cidr].start \u003c= local.cidr_metrics[second.cidr].end \u0026\u0026\n        local.cidr_metrics[second.cidr].start \u003c= local.cidr_metrics[first.cidr].end\n      )\n      ? \"Overlapping subnet CIDRs ${first.cidr} (${first.key}) and ${second.cidr} (${second.key})\"\n      : \"\"\n    ]\n  ]))}",
+            "subnets": {
+                "development_app_az1": {
+                    "account": "development",
+                    "az_id": null,
+                    "az_name": "AZ-1",
+                    "cidr": "10.70.10.0/24",
+                    "environment": "development",
+                    "lifecycle": "existing-or-proposed",
+                    "purpose": "private_application",
+                    "region": "not-recorded",
+                    "status": "configured",
+                    "vpc": "dev"
+                },
+                "development_app_az2": {
+                    "account": "development",
+                    "az_id": null,
+                    "az_name": "AZ-2",
+                    "cidr": "10.70.11.0/24",
+                    "environment": "development",
+                    "lifecycle": "existing-or-proposed",
+                    "purpose": "private_application",
+                    "region": "not-recorded",
+                    "status": "configured",
+                    "vpc": "dev"
+                },
+                "development_app_az3": {
+                    "account": "development",
+                    "az_id": null,
+                    "az_name": "AZ-3",
+                    "cidr": "10.70.12.0/24",
+                    "environment": "development",
+                    "lifecycle": "existing-or-proposed",
+                    "purpose": "private_application",
+                    "region": "not-recorded",
+                    "status": "configured",
+                    "vpc": "dev"
+                },
+                "production_app_az1": {
+                    "account": "production",
+                    "az_id": null,
+                    "az_name": "AZ-1",
+                    "cidr": "10.50.10.0/24",
+                    "environment": "production",
+                    "lifecycle": "existing-or-proposed",
+                    "purpose": "private_application",
+                    "region": "not-recorded",
+                    "status": "configured",
+                    "vpc": "production"
+                },
+                "production_app_az2": {
+                    "account": "production",
+                    "az_id": null,
+                    "az_name": "AZ-2",
+                    "cidr": "10.50.11.0/24",
+                    "environment": "production",
+                    "lifecycle": "existing-or-proposed",
+                    "purpose": "private_application",
+                    "region": "not-recorded",
+                    "status": "configured",
+                    "vpc": "production"
+                },
+                "production_app_az3": {
+                    "account": "production",
+                    "az_id": null,
+                    "az_name": "AZ-3",
+                    "cidr": "10.50.12.0/24",
+                    "environment": "production",
+                    "lifecycle": "existing-or-proposed",
+                    "purpose": "private_application",
+                    "region": "not-recorded",
+                    "status": "configured",
+                    "vpc": "production"
+                },
+                "production_db_az1": {
+                    "account": "production",
+                    "az_id": null,
+                    "az_name": "AZ-1",
+                    "cidr": "10.50.20.0/24",
+                    "environment": "production",
+                    "lifecycle": "existing-or-proposed",
+                    "purpose": "private_database",
+                    "region": "not-recorded",
+                    "status": "configured",
+                    "vpc": "production"
+                },
+                "production_db_az2": {
+                    "account": "production",
+                    "az_id": null,
+                    "az_name": "AZ-2",
+                    "cidr": "10.50.21.0/24",
+                    "environment": "production",
+                    "lifecycle": "existing-or-proposed",
+                    "purpose": "private_database",
+                    "region": "not-recorded",
+                    "status": "configured",
+                    "vpc": "production"
+                },
+                "production_db_az3": {
+                    "account": "production",
+                    "az_id": null,
+                    "az_name": "AZ-3",
+                    "cidr": "10.50.22.0/24",
+                    "environment": "production",
+                    "lifecycle": "existing-or-proposed",
+                    "purpose": "private_database",
+                    "region": "not-recorded",
+                    "status": "configured",
+                    "vpc": "production"
+                },
+                "sandbox_app_az1": {
+                    "account": "sandbox",
+                    "az_id": null,
+                    "az_name": "AZ-1",
+                    "cidr": "10.80.10.0/24",
+                    "environment": "sandbox",
+                    "lifecycle": "existing-or-proposed",
+                    "purpose": "private_application",
+                    "region": "not-recorded",
+                    "status": "configured",
+                    "vpc": "sandbox"
+                },
+                "sandbox_app_az2": {
+                    "account": "sandbox",
+                    "az_id": null,
+                    "az_name": "AZ-2",
+                    "cidr": "10.80.11.0/24",
+                    "environment": "sandbox",
+                    "lifecycle": "existing-or-proposed",
+                    "purpose": "private_application",
+                    "region": "not-recorded",
+                    "status": "configured",
+                    "vpc": "sandbox"
+                },
+                "sandbox_app_az3": {
+                    "account": "sandbox",
+                    "az_id": null,
+                    "az_name": "AZ-3",
+                    "cidr": "10.80.12.0/24",
+                    "environment": "sandbox",
+                    "lifecycle": "existing-or-proposed",
+                    "purpose": "private_application",
+                    "region": "not-recorded",
+                    "status": "configured",
+                    "vpc": "sandbox"
+                },
+                "shared_services_app_az1": {
+                    "account": "shared_services",
+                    "az_id": null,
+                    "az_name": "AZ-1",
+                    "cidr": "10.40.10.0/24",
+                    "environment": "shared-services",
+                    "lifecycle": "existing-or-proposed",
+                    "purpose": "private",
+                    "region": "not-recorded",
+                    "status": "configured",
+                    "vpc": "shared_services"
+                },
+                "shared_services_app_az2": {
+                    "account": "shared_services",
+                    "az_id": null,
+                    "az_name": "AZ-2",
+                    "cidr": "10.40.11.0/24",
+                    "environment": "shared-services",
+                    "lifecycle": "existing-or-proposed",
+                    "purpose": "private",
+                    "region": "not-recorded",
+                    "status": "configured",
+                    "vpc": "shared_services"
+                },
+                "shared_services_app_az3": {
+                    "account": "shared_services",
+                    "az_id": null,
+                    "az_name": "AZ-3",
+                    "cidr": "10.40.12.0/24",
+                    "environment": "shared-services",
+                    "lifecycle": "existing-or-proposed",
+                    "purpose": "private",
+                    "region": "not-recorded",
+                    "status": "configured",
+                    "vpc": "shared_services"
+                },
+                "staging_app_az1": {
+                    "account": "staging",
+                    "az_id": null,
+                    "az_name": "AZ-1",
+                    "cidr": "10.60.10.0/24",
+                    "environment": "staging",
+                    "lifecycle": "existing-or-proposed",
+                    "purpose": "private_application",
+                    "region": "not-recorded",
+                    "status": "configured",
+                    "vpc": "stage"
+                },
+                "staging_app_az2": {
+                    "account": "staging",
+                    "az_id": null,
+                    "az_name": "AZ-2",
+                    "cidr": "10.60.11.0/24",
+                    "environment": "staging",
+                    "lifecycle": "existing-or-proposed",
+                    "purpose": "private_application",
+                    "region": "not-recorded",
+                    "status": "configured",
+                    "vpc": "stage"
+                },
+                "staging_app_az3": {
+                    "account": "staging",
+                    "az_id": null,
+                    "az_name": "AZ-3",
+                    "cidr": "10.60.12.0/24",
+                    "environment": "staging",
+                    "lifecycle": "existing-or-proposed",
+                    "purpose": "private_application",
+                    "region": "not-recorded",
+                    "status": "configured",
+                    "vpc": "stage"
+                }
+            },
+            "validation_errors": "${distinct(concat(\n    [for conflict in local.exact_duplicate_conflicts : conflict if conflict != \"\"],\n    [for conflict in local.vpc_overlap_conflicts : conflict if conflict != \"\"],\n    [for conflict in local.subnet_overlap_conflicts : conflict if conflict != \"\"],\n    [for conflict in local.subnet_containment_conflicts : conflict if conflict != \"\"],\n    [for conflict in local.external_conflicts : conflict if conflict != \"\"],\n    [for conflict in local.reserved_conflicts : conflict if conflict != \"\"],\n  ))}",
+            "vpc_entries": "${[\n    for key, vpc in local.vpcs : {\n      key     = key\n      account = vpc.account\n      cidr    = vpc.cidr\n      status  = vpc.status\n    } if vpc.cidr != null\n  ]}",
+            "vpc_overlap_conflicts": "${distinct(flatten([\n    for i, first in local.vpc_entries : [\n      for j, second in local.vpc_entries :\n      j \u003e i \u0026\u0026 (\n        local.cidr_metrics[first.cidr].start \u003c= local.cidr_metrics[second.cidr].end \u0026\u0026\n        local.cidr_metrics[second.cidr].start \u003c= local.cidr_metrics[first.cidr].end\n      )\n      ? \"Overlapping VPC CIDRs ${first.cidr} (${first.key}) and ${second.cidr} (${second.key})\"\n      : \"\"\n    ]\n  ]))}",
+            "vpcs": {
+                "development_main": {
+                    "account": "development",
+                    "approval": "Repository default; deployment and approval unverified",
+                    "cidr": "10.70.0.0/16",
+                    "environment": "development",
+                    "lifecycle": "existing-or-proposed",
+                    "name": "dev",
+                    "purpose": "Development application workloads",
+                    "region": "not-recorded",
+                    "source": "environments/workload-dev/variables.tf",
+                    "status": "configured"
+                },
+                "networking_inspection": {
+                    "account": "networking",
+                    "approval": "No approved inspection VPC CIDR is recorded",
+                    "cidr": null,
+                    "environment": "network",
+                    "lifecycle": "planned",
+                    "name": "inspection",
+                    "purpose": "Transit Gateway inspection and Network Firewall",
+                    "region": "not-recorded",
+                    "source": "environments/network/terraform.tfvars.example",
+                    "status": "proposed"
+                },
+                "production_main": {
+                    "account": "production",
+                    "approval": "Repository constant; deployment and approval unverified",
+                    "cidr": "10.50.0.0/16",
+                    "environment": "production",
+                    "lifecycle": "existing-or-proposed",
+                    "name": "production",
+                    "purpose": "Production application and database workloads",
+                    "region": "not-recorded",
+                    "source": "modules/workloads/prod/main.tf",
+                    "status": "configured"
+                },
+                "sandbox_main": {
+                    "account": "sandbox",
+                    "approval": "Repository default; deployment and approval unverified",
+                    "cidr": "10.80.0.0/16",
+                    "environment": "sandbox",
+                    "lifecycle": "existing-or-proposed",
+                    "name": "sandbox",
+                    "purpose": "Sandbox application workloads",
+                    "region": "not-recorded",
+                    "source": "environments/sandbox/variables.tf",
+                    "status": "configured"
+                },
+                "shared_services_main": {
+                    "account": "shared_services",
+                    "approval": "Repository default; deployment and approval unverified",
+                    "cidr": "10.40.0.0/16",
+                    "environment": "shared-services",
+                    "lifecycle": "existing-or-proposed",
+                    "name": "shared_services",
+                    "purpose": "Shared Services and AWS Managed AD",
+                    "region": "not-recorded",
+                    "source": "environments/shared-services/variables.tf",
+                    "status": "configured"
+                },
+                "staging_main": {
+                    "account": "staging",
+                    "approval": "Repository constant; deployment and approval unverified",
+                    "cidr": "10.60.0.0/16",
+                    "environment": "staging",
+                    "lifecycle": "existing-or-proposed",
+                    "name": "stage",
+                    "purpose": "Staging application workloads",
+                    "region": "not-recorded",
+                    "source": "modules/workloads/stage/main.tf",
+                    "status": "configured"
+                }
+            }
+        }
+    ]
+}

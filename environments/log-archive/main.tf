@@ -178,7 +178,7 @@ resource "aws_s3_bucket_ownership_controls" "access_logs" {
   bucket = aws_s3_bucket.access_logs.id
 
   rule {
-    object_ownership = "BucketOwnerPreferred"
+    object_ownership = "BucketOwnerEnforced"
   }
 }
 
@@ -210,8 +210,10 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "access_logs" {
 
   rule {
     apply_server_side_encryption_by_default {
-      sse_algorithm = "AES256"
+      kms_master_key_id = aws_kms_key.cloudtrail.arn
+      sse_algorithm     = "aws:kms"
     }
+    bucket_key_enabled = true
   }
 }
 
@@ -278,6 +280,10 @@ resource "aws_s3_bucket_lifecycle_configuration" "cloudtrail" {
     noncurrent_version_expiration {
       noncurrent_days = var.cloudtrail_log_retention_days
     }
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
+    }
   }
 }
 
@@ -297,6 +303,10 @@ resource "aws_s3_bucket_lifecycle_configuration" "access_logs" {
 
     noncurrent_version_expiration {
       noncurrent_days = var.cloudtrail_log_retention_days
+    }
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
     }
   }
 }

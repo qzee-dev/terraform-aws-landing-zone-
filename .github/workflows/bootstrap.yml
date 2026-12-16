@@ -54,7 +54,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install pinned Checkov
-        run: python -m pip install --disable-pip-version-check checkov==3.2.474
+        run: python -m pip install --disable-pip-version-check checkov==3.4.15
 
       - name: Configure AWS OIDC credentials
         uses: aws-actions/configure-aws-credentials@v4

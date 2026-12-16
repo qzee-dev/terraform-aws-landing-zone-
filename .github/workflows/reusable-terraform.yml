@@ -37,7 +37,7 @@ on:
         type: string
       checkov-version:
         required: false
-        default: "3.2.474"
+        default: "3.4.15"
         type: string
     secrets:
       pipeline_role_arn:
@@ -220,6 +220,7 @@ jobs:
           workflow_run_attempt=${GITHUB_RUN_ATTEMPT}
           root=${{ inputs.root }}
           account_id=${{ inputs.account-id }}
+          plan_sha256=$(sha256sum "${{ inputs.root }}/tfplan" | awk '{print $1}')
           EOF
           chmod 600 "${{ inputs.root }}/plan-metadata.txt"
 
@@ -270,6 +271,12 @@ jobs:
           grep -Fx "workflow_run_id=${GITHUB_RUN_ID}" "$metadata" >/dev/null
           grep -Fx "root=${{ inputs.root }}" "$metadata" >/dev/null
           grep -Fx "account_id=${{ inputs.account-id }}" "$metadata" >/dev/null
+          expected_sha="$(sed -n 's/^plan_sha256=//p' "$metadata")"
+          actual_sha="$(sha256sum "$plan" | awk '{print $1}')"
+          [[ -n "$expected_sha" && "$actual_sha" == "$expected_sha" ]] || {
+            echo "Saved plan SHA-256 checksum mismatch." >&2
+            exit 1
+          }
 
       - name: Write runtime backend configuration
         shell: bash

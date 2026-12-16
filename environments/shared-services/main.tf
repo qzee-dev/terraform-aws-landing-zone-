@@ -45,6 +45,7 @@ resource "aws_security_group" "dns_resolver" {
   vpc_id      = module.shared_services.vpc_ids["shared_services"]
 
   ingress {
+    description = "Shared-services DNS UDP"
     from_port   = 53
     to_port     = 53
     protocol    = "udp"
@@ -52,6 +53,7 @@ resource "aws_security_group" "dns_resolver" {
   }
 
   ingress {
+    description = "Shared-services DNS TCP"
     from_port   = 53
     to_port     = 53
     protocol    = "tcp"
@@ -59,6 +61,7 @@ resource "aws_security_group" "dns_resolver" {
   }
 
   egress {
+    description = "DNS UDP to approved transit routes"
     from_port   = 53
     to_port     = 53
     protocol    = "udp"
@@ -66,6 +69,7 @@ resource "aws_security_group" "dns_resolver" {
   }
 
   egress {
+    description = "DNS TCP to approved transit routes"
     from_port   = 53
     to_port     = 53
     protocol    = "tcp"

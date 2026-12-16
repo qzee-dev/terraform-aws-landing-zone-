@@ -177,6 +177,29 @@ resource "aws_s3_bucket_versioning" "state" {
   }
 }
 
+resource "aws_s3_bucket_lifecycle_configuration" "state" {
+  bucket = aws_s3_bucket.state.id
+
+  rule {
+    id     = "approved-state-retention"
+    status = "Enabled"
+
+    filter {}
+
+    expiration {
+      days = 365
+    }
+
+    noncurrent_version_expiration {
+      noncurrent_days = 90
+    }
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
+    }
+  }
+}
+
 resource "aws_s3_bucket_public_access_block" "state" {
   bucket                  = aws_s3_bucket.state.id
   block_public_acls       = true
@@ -257,6 +280,13 @@ resource "aws_dynamodb_table" "locks" {
   name         = var.lock_table_name
   billing_mode = "PAY_PER_REQUEST"
   hash_key     = "LockID"
+  point_in_time_recovery {
+    enabled = true
+  }
+  server_side_encryption {
+    enabled     = true
+    kms_key_arn = aws_kms_key.locks.arn
+  }
 
   attribute {
     name = "LockID"
@@ -272,6 +302,16 @@ resource "aws_dynamodb_table" "locks" {
     Environment = "Core"
     Compliance  = "HIPAA"
     Automation  = "Terraform"
+  }
+}
+
+resource "aws_kms_key" "locks" {
+  description             = "Terraform state lock table KMS key"
+  enable_key_rotation     = true
+  deletion_window_in_days = 30
+
+  lifecycle {
+    prevent_destroy = true
   }
 }
 
@@ -333,6 +373,30 @@ resource "aws_s3_bucket_versioning" "environment_state" {
 
   versioning_configuration {
     status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket_lifecycle_configuration" "environment_state" {
+  for_each = aws_s3_bucket.environment_state
+  bucket   = each.value.id
+
+  rule {
+    id     = "approved-state-retention"
+    status = "Enabled"
+
+    filter {}
+
+    expiration {
+      days = 365
+    }
+
+    noncurrent_version_expiration {
+      noncurrent_days = 90
+    }
+
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
+    }
   }
 }
 
