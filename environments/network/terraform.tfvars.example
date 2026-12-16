@@ -1,5 +1,6 @@
 expected_account_id = "<NETWORK_ACCOUNT_ID_FROM_BOOTSTRAP>"
-terraform_role_arn  = "<ARN_OF_NETWORK_TERRAFORM_EXECUTION_ROLE>"
+# Replace with the terraform_role_arn output from bootstrap/execution-role.
+terraform_role_arn  = "arn:aws:iam::<NETWORK_ACCOUNT_ID_FROM_BOOTSTRAP>:role/TerraformExecutionRole"
 
 inspection_vpc_cidr = "<APPROVED_INSPECTION_VPC_CIDR>"
 inspection_peer_cidrs = [

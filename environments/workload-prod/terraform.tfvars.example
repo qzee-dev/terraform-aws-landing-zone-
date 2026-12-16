@@ -1,5 +1,6 @@
 expected_account_id = "<PRODUCTION_ACCOUNT_ID_FROM_BOOTSTRAP>"
-terraform_role_arn  = "<ARN_OF_PROD_TERRAFORM_EXECUTION_ROLE>"
+# Replace with the terraform_role_arn output from bootstrap/execution-role.
+terraform_role_arn  = "arn:aws:iam::<PRODUCTION_ACCOUNT_ID_FROM_BOOTSTRAP>:role/TerraformExecutionRole"
 
 transit_gateway_id = "<TRANSIT_GATEWAY_ID_FROM_NETWORK_OUTPUT>"
 transit_route_cidrs = ["10.30.0.0/16", "10.40.0.0/16"]

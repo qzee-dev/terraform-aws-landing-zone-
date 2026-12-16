@@ -76,5 +76,15 @@ repository-known ranges, allocation status, and the proposed approval process.
    `scripts/deploy-environment.sh <environment>` to review and approve the exact
    plan.
 
+For the GitHub Actions bootstrap interface, read
+[CI-CD-BOOTSTRAP-RUNBOOK.md](docs/CI-CD-BOOTSTRAP-RUNBOOK.md). It is an additional
+deployment interface; it does not replace local scripts or alter the Terraform roots.
+
+After bootstrap and execution-role setup, read
+[CI-CD-STAGE-2-RUNBOOK.md](docs/CI-CD-STAGE-2-RUNBOOK.md) for independent environment
+pipelines and state/execution-role configuration.
+Use [CI-CD-OPERATIONS.md](docs/CI-CD-OPERATIONS.md) for switching between manual and
+CI/CD deployment and for recovery procedures.
+
 Do not treat `terraform validate`, sample policies, or compliance tags as
 evidence of live-account readiness or compliance.

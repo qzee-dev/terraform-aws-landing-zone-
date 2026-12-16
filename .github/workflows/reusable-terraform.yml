@@ -1,0 +1,351 @@
+name: Reusable Terraform Deployment
+
+on:
+  workflow_call:
+    inputs:
+      root:
+        required: true
+        type: string
+      environment-name:
+        required: true
+        type: string
+      account-id:
+        required: true
+        type: string
+      management-account-id:
+        required: true
+        type: string
+      aws-region:
+        required: false
+        default: "us-east-1"
+        type: string
+      backend-bucket:
+        required: true
+        type: string
+      backend-key:
+        required: true
+        type: string
+      backend-kms-key-arn:
+        required: true
+        type: string
+      approval-environment:
+        required: true
+        type: string
+      terraform-version:
+        required: false
+        default: "1.10.5"
+        type: string
+      checkov-version:
+        required: false
+        default: "3.2.474"
+        type: string
+    secrets:
+      pipeline_role_arn:
+        required: true
+      state_role_arn:
+        required: true
+      execution_role_arn:
+        required: true
+      terraform_tfvars:
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  plan:
+    name: Plan ${{ inputs.root }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ inputs.terraform-version }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned Checkov
+        run: python -m pip install --disable-pip-version-check checkov==${{ inputs.checkov-version }}
+
+      - name: Configure pipeline OIDC credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.pipeline_role_arn }}
+          aws-region: ${{ inputs.aws-region }}
+          role-session-name: landing-zone-${{ github.run_id }}-plan
+
+      - name: Validate role and account inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "${{ inputs.account-id }}" =~ ^[0-9]{12}$ ]] || exit 1
+          [[ "${{ inputs.management-account-id }}" =~ ^[0-9]{12}$ ]] || exit 1
+          [[ -n "${{ inputs.backend-bucket }}" ]] || exit 1
+          [[ -n "${{ inputs.backend-kms-key-arn }}" ]] || exit 1
+          [[ "${{ inputs.backend-key }}" == "${{ inputs.environment-name }}/terraform.tfstate" ]] || {
+            echo "Backend key does not match the selected environment." >&2
+            exit 1
+          }
+          case "${{ inputs.root }}" in
+            environments/management|environments/security|environments/log-archive|environments/network|environments/shared-services|environments/sandbox|environments/workload-dev|environments/workload-stage|environments/workload-prod) ;;
+            *) echo "Invalid environment Terraform root." >&2; exit 1 ;;
+          esac
+          [[ "${{ inputs.root }}" == "environments/${{ inputs.environment-name }}" ]] || {
+            echo "Terraform root does not match the environment name." >&2
+            exit 1
+          }
+          [[ "${{ secrets.state_role_arn }}" == "arn:aws:iam::${{ inputs.management-account-id }}:role/"* ]] || {
+            echo "State role is not in the management account." >&2
+            exit 1
+          }
+          [[ "${{ secrets.execution_role_arn }}" == "arn:aws:iam::${{ inputs.account-id }}:role/"* ]] || {
+            echo "Execution role is not in the target environment account." >&2
+            exit 1
+          }
+
+      - name: Write runtime Terraform configuration
+        shell: bash
+        env:
+          TF_VARS: ${{ secrets.terraform_tfvars }}
+        run: |
+          set -euo pipefail
+          [[ -n "$TF_VARS" ]] || {
+            echo "TERRAFORM_TFVARS secret is required." >&2
+            exit 1
+          }
+          printf '%s\n' "$TF_VARS" > "${{ inputs.root }}/terraform.tfvars"
+          chmod 600 "${{ inputs.root }}/terraform.tfvars"
+          cat > "${{ inputs.root }}/backend.hcl" <<'EOF'
+          bucket = "${{ inputs.backend-bucket }}"
+          key = "${{ inputs.backend-key }}"
+          region = "${{ inputs.aws-region }}"
+          encrypt = true
+          kms_key_id = "${{ inputs.backend-kms-key-arn }}"
+          use_lockfile = true
+          allowed_account_ids = ["${{ inputs.management-account-id }}"]
+          assume_role {
+            role_arn = "${{ secrets.state_role_arn }}"
+          }
+          EOF
+          chmod 600 "${{ inputs.root }}/backend.hcl"
+
+      - name: Validate runtime environment tfvars
+        shell: bash
+        env:
+          EXPECTED_ACCOUNT_ID: ${{ inputs.account-id }}
+          EXPECTED_EXECUTION_ROLE_ARN: ${{ secrets.execution_role_arn }}
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          root = "${{ inputs.root }}"
+          text = Path(root, "terraform.tfvars").read_text(encoding="utf-8")
+          expected_account = os.environ["EXPECTED_ACCOUNT_ID"]
+          expected_role = os.environ["EXPECTED_EXECUTION_ROLE_ARN"]
+
+          def get_string(name):
+              match = re.search(rf'^\s*{re.escape(name)}\s*=\s*"([^"]*)"', text, re.MULTILINE)
+              if not match:
+                  raise SystemExit(f"Missing required variable: {name}")
+              return match.group(1)
+
+          account_id = get_string("expected_account_id")
+          terraform_role_arn = get_string("terraform_role_arn")
+
+          if account_id != expected_account:
+              raise SystemExit("expected_account_id does not match the workflow account input")
+          if terraform_role_arn != expected_role:
+              raise SystemExit("terraform_role_arn does not match the execution role secret")
+          if "<" in text or ">" in text:
+              raise SystemExit("Environment tfvars contains unresolved placeholders")
+          PY
+
+      - name: Verify target execution role account
+        shell: bash
+        run: |
+          set -euo pipefail
+          read -r access_key secret_key session_token <<<"$(
+            aws sts assume-role \
+              --role-arn "${{ secrets.execution_role_arn }}" \
+              --role-session-name landing-zone-verify \
+              --query 'Credentials.[AccessKeyId,SecretAccessKey,SessionToken]' \
+              --output text
+          )"
+          caller_account="$(
+            AWS_ACCESS_KEY_ID="$access_key" \
+            AWS_SECRET_ACCESS_KEY="$secret_key" \
+            AWS_SESSION_TOKEN="$session_token" \
+            aws sts get-caller-identity --query Account --output text
+          )"
+          [[ "$caller_account" == "${{ inputs.account-id }}" ]] || {
+            echo "Execution role resolved to $caller_account, expected ${{ inputs.account-id }}." >&2
+            exit 1
+          }
+
+      - name: Check formatting
+        run: terraform fmt -check -recursive "${{ inputs.root }}"
+
+      - name: Initialize existing remote backend
+        run: terraform -chdir="${{ inputs.root }}" init -input=false -backend-config=backend.hcl
+
+      - name: Validate root
+        run: terraform -chdir="${{ inputs.root }}" validate
+
+      - name: Run Checkov
+        run: |
+          mkdir -p checkov-results
+          checkov \
+            -d "${{ inputs.root }}" \
+            --framework terraform \
+            --output cli \
+            --output json \
+            --output-file-path checkov-results
+
+      - name: Plan root
+        run: terraform -chdir="${{ inputs.root }}" plan -input=false -out=tfplan
+
+      - name: Create plan metadata
+        shell: bash
+        run: |
+          cat > "${{ inputs.root }}/plan-metadata.txt" <<EOF
+          workflow_sha=${GITHUB_SHA}
+          workflow_run_id=${GITHUB_RUN_ID}
+          workflow_run_attempt=${GITHUB_RUN_ATTEMPT}
+          root=${{ inputs.root }}
+          account_id=${{ inputs.account-id }}
+          EOF
+          chmod 600 "${{ inputs.root }}/plan-metadata.txt"
+
+      - name: Upload plan and Checkov evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-plan-${{ inputs.environment-name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ inputs.root }}/tfplan
+            ${{ inputs.root }}/plan-metadata.txt
+            checkov-results
+          if-no-files-found: error
+          retention-days: 30
+
+  apply:
+    name: Apply ${{ inputs.root }}
+    needs: plan
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.approval-environment }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ inputs.terraform-version }}
+
+      - name: Configure pipeline OIDC credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.pipeline_role_arn }}
+          aws-region: ${{ inputs.aws-region }}
+          role-session-name: landing-zone-${{ github.run_id }}-apply
+
+      - name: Download reviewed plan
+        uses: actions/download-artifact@v4
+        with:
+          name: terraform-plan-${{ inputs.environment-name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: downloaded-plan
+
+      - name: Verify plan artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          metadata="downloaded-plan/${{ inputs.root }}/plan-metadata.txt"
+          plan="downloaded-plan/${{ inputs.root }}/tfplan"
+          [[ -f "$metadata" && -f "$plan" ]] || exit 1
+          grep -Fx "workflow_sha=${GITHUB_SHA}" "$metadata" >/dev/null
+          grep -Fx "workflow_run_id=${GITHUB_RUN_ID}" "$metadata" >/dev/null
+          grep -Fx "root=${{ inputs.root }}" "$metadata" >/dev/null
+          grep -Fx "account_id=${{ inputs.account-id }}" "$metadata" >/dev/null
+
+      - name: Write runtime backend configuration
+        shell: bash
+        env:
+          TF_VARS: ${{ secrets.terraform_tfvars }}
+        run: |
+          set -euo pipefail
+          [[ -n "$TF_VARS" ]]
+          printf '%s\n' "$TF_VARS" > "${{ inputs.root }}/terraform.tfvars"
+          chmod 600 "${{ inputs.root }}/terraform.tfvars"
+          cat > "${{ inputs.root }}/backend.hcl" <<'EOF'
+          bucket = "${{ inputs.backend-bucket }}"
+          key = "${{ inputs.backend-key }}"
+          region = "${{ inputs.aws-region }}"
+          encrypt = true
+          kms_key_id = "${{ inputs.backend-kms-key-arn }}"
+          use_lockfile = true
+          allowed_account_ids = ["${{ inputs.management-account-id }}"]
+          assume_role {
+            role_arn = "${{ secrets.state_role_arn }}"
+          }
+          EOF
+          chmod 600 "${{ inputs.root }}/backend.hcl"
+
+      - name: Revalidate runtime environment tfvars
+        shell: bash
+        env:
+          EXPECTED_ACCOUNT_ID: ${{ inputs.account-id }}
+          EXPECTED_EXECUTION_ROLE_ARN: ${{ secrets.execution_role_arn }}
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          root = "${{ inputs.root }}"
+          text = Path(root, "terraform.tfvars").read_text(encoding="utf-8")
+          expected_account = os.environ["EXPECTED_ACCOUNT_ID"]
+          expected_role = os.environ["EXPECTED_EXECUTION_ROLE_ARN"]
+
+          def get_string(name):
+              match = re.search(rf'^\s*{re.escape(name)}\s*=\s*"([^"]*)"', text, re.MULTILINE)
+              if not match:
+                  raise SystemExit(f"Missing required variable: {name}")
+              return match.group(1)
+
+          if get_string("expected_account_id") != expected_account:
+              raise SystemExit("expected_account_id does not match the workflow account input")
+          if get_string("terraform_role_arn") != expected_role:
+              raise SystemExit("terraform_role_arn does not match the execution role secret")
+          if "<" in text or ">" in text:
+              raise SystemExit("Environment tfvars contains unresolved placeholders")
+          PY
+
+      - name: Initialize existing remote backend
+        run: terraform -chdir="${{ inputs.root }}" init -input=false -backend-config=backend.hcl
+
+      - name: Verify target account before apply
+        shell: bash
+        run: |
+          set -euo pipefail
+          read -r access_key secret_key session_token <<<"$(
+            aws sts assume-role \
+              --role-arn "${{ secrets.execution_role_arn }}" \
+              --role-session-name landing-zone-preapply-verify \
+              --query 'Credentials.[AccessKeyId,SecretAccessKey,SessionToken]' \
+              --output text
+          )"
+          caller_account="$(
+            AWS_ACCESS_KEY_ID="$access_key" \
+            AWS_SECRET_ACCESS_KEY="$secret_key" \
+            AWS_SESSION_TOKEN="$session_token" \
+            aws sts get-caller-identity --query Account --output text
+          )"
+          [[ "$caller_account" == "${{ inputs.account-id }}" ]] || exit 1
+
+      - name: Apply exact reviewed plan
+        run: terraform -chdir="${{ inputs.root }}" apply -input=false "$GITHUB_WORKSPACE/downloaded-plan/${{ inputs.root }}/tfplan"

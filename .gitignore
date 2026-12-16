@@ -12,6 +12,7 @@ override.tf.json
 terraform.tfvars
 terraform.tfvars.json
 environments/*/backend.hcl
+bootstrap/execution-role/backend.hcl
 
 # OS/editor
 .DS_Store

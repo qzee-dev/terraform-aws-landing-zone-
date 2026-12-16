@@ -453,7 +453,7 @@ resource "aws_iam_role" "environment_state_access" {
       {
         Effect = "Allow"
         Principal = {
-          AWS = var.state_backend_trusted_principal_arns[each.key]
+          AWS = var.use_bootstrap_state_trust ? var.state_backend_bootstrap_principal_arn : var.state_backend_trusted_principal_arns[each.key]
         }
         Action = "sts:AssumeRole"
       }

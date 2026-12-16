@@ -1,0 +1,272 @@
+name: Configure Landing Zone Execution Roles
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment whose execution role will be configured
+        required: true
+        type: choice
+        options:
+          - management
+          - security
+          - log-archive
+          - network
+          - shared-services
+          - sandbox
+          - workload-dev
+          - workload-stage
+          - workload-prod
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: landing-zone-execution-${{ inputs.environment }}
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+  MANAGEMENT_ACCOUNT_ID: ${{ vars.LZ_MANAGEMENT_ACCOUNT_ID }}
+  BOOTSTRAP_ROLE_ARN: ${{ secrets.LANDING_ZONE_BOOTSTRAP_ROLE_ARN }}
+  BOOTSTRAP_STATE_BUCKET: ${{ vars.LZ_BOOTSTRAP_STATE_BUCKET }}
+  BOOTSTRAP_KMS_KEY_ARN: ${{ vars.LZ_BOOTSTRAP_KMS_KEY_ARN }}
+  BOOTSTRAP_LOCK_TABLE: ${{ vars.LZ_BOOTSTRAP_LOCK_TABLE || 'enterprise-landing-zone-locks' }}
+
+jobs:
+  plan:
+    name: Plan execution role for ${{ inputs.environment }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned Checkov
+        run: python -m pip install --disable-pip-version-check checkov==3.2.474
+
+      - name: Configure management bootstrap OIDC credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.BOOTSTRAP_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: landing-zone-execution-plan-${{ inputs.environment }}
+
+      - name: Verify management account
+        shell: bash
+        run: |
+          set -euo pipefail
+          caller_account="$(aws sts get-caller-identity --query Account --output text)"
+          [[ "$caller_account" == "${MANAGEMENT_ACCOUNT_ID}" ]] || {
+            echo "Expected management account ${MANAGEMENT_ACCOUNT_ID}, got ${caller_account}" >&2
+            exit 1
+          }
+
+      - name: Write runtime Terraform configuration
+        shell: bash
+        env:
+          TF_VARS: ${{ secrets.EXECUTION_ROLE_TFVARS }}
+        run: |
+          set -euo pipefail
+          [[ -n "$TF_VARS" ]] || {
+            echo "EXECUTION_ROLE_TFVARS secret is required." >&2
+            exit 1
+          }
+          cat > bootstrap/execution-role/backend.hcl <<EOF
+          bucket = "${BOOTSTRAP_STATE_BUCKET}"
+          key = "execution-roles/terraform.tfstate"
+          region = "${AWS_REGION}"
+          encrypt = true
+          kms_key_id = "${BOOTSTRAP_KMS_KEY_ARN}"
+          allowed_account_ids = ["${MANAGEMENT_ACCOUNT_ID}"]
+          dynamodb_table = "${BOOTSTRAP_LOCK_TABLE}"
+          EOF
+          printf '%s\n' "$TF_VARS" > bootstrap/execution-role/terraform.tfvars
+          chmod 600 bootstrap/execution-role/backend.hcl bootstrap/execution-role/terraform.tfvars
+
+      - name: Validate runtime execution-role inputs
+        shell: bash
+        env:
+          EXPECTED_ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          path = Path("bootstrap/execution-role/terraform.tfvars")
+          text = path.read_text(encoding="utf-8")
+          environment = os.environ["EXPECTED_ENVIRONMENT"]
+
+          def get_string(name):
+              match = re.search(rf'^\s*{re.escape(name)}\s*=\s*"([^"]*)"', text, re.MULTILINE)
+              if not match:
+                  raise SystemExit(f"Missing required variable: {name}")
+              return match.group(1)
+
+          environment_name = get_string("environment_name")
+          target_account_id = get_string("target_account_id")
+          bootstrap_role_arn = get_string("bootstrap_role_arn")
+          trusted_pipeline_role_arn = get_string("trusted_pipeline_role_arn")
+
+          if environment_name != environment:
+              raise SystemExit("environment_name does not match the workflow environment input")
+          if not re.fullmatch(r"[0-9]{12}", target_account_id):
+              raise SystemExit("target_account_id must be a 12-digit account ID")
+          if "<" in text or ">" in text:
+              raise SystemExit("Execution-role tfvars contains unresolved placeholders")
+          if not re.fullmatch(rf"arn:aws:iam::{target_account_id}:role/.+", bootstrap_role_arn):
+              raise SystemExit("bootstrap_role_arn must be a role ARN in the target account")
+          if not re.fullmatch(r"arn:aws:iam::[0-9]{12}:role/.+", trusted_pipeline_role_arn):
+              raise SystemExit("trusted_pipeline_role_arn must be a valid IAM role ARN")
+          PY
+
+      - name: Check formatting
+        run: terraform fmt -check -recursive bootstrap/execution-role
+
+      - name: Initialize existing remote backend
+        run: terraform -chdir=bootstrap/execution-role init -input=false -backend-config=backend.hcl
+
+      - name: Select or create execution-role workspace
+        run: |
+          terraform -chdir=bootstrap/execution-role workspace select "${{ inputs.environment }}" ||
+            terraform -chdir=bootstrap/execution-role workspace new "${{ inputs.environment }}"
+
+      - name: Validate execution-role root
+        run: terraform -chdir=bootstrap/execution-role validate
+
+      - name: Run Checkov
+        run: |
+          mkdir -p checkov-results
+          checkov \
+            -d bootstrap/execution-role \
+            --framework terraform \
+            --output cli \
+            --output json \
+            --output-file-path checkov-results
+
+      - name: Plan execution role
+        run: terraform -chdir=bootstrap/execution-role plan -input=false -var-file=terraform.tfvars -out=tfplan
+
+      - name: Create plan metadata
+        shell: bash
+        run: |
+          cat > bootstrap/execution-role/plan-metadata.txt <<EOF
+          workflow_sha=${GITHUB_SHA}
+          workflow_run_id=${GITHUB_RUN_ID}
+          workflow_run_attempt=${GITHUB_RUN_ATTEMPT}
+          environment=${{ inputs.environment }}
+          EOF
+          chmod 600 bootstrap/execution-role/plan-metadata.txt
+
+      - name: Upload plan and Checkov evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: execution-role-${{ inputs.environment }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            bootstrap/execution-role/tfplan
+            bootstrap/execution-role/plan-metadata.txt
+            checkov-results
+          if-no-files-found: error
+          retention-days: 30
+
+  apply:
+    name: Apply execution role for ${{ inputs.environment }}
+    needs: plan
+    runs-on: ubuntu-latest
+    environment: execution-role-${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+
+      - name: Configure management bootstrap OIDC credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.BOOTSTRAP_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: landing-zone-execution-apply-${{ inputs.environment }}
+
+      - name: Download reviewed plan
+        uses: actions/download-artifact@v4
+        with:
+          name: execution-role-${{ inputs.environment }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: downloaded-plan
+
+      - name: Verify plan artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          metadata="downloaded-plan/bootstrap/execution-role/plan-metadata.txt"
+          plan="downloaded-plan/bootstrap/execution-role/tfplan"
+          [[ -f "$metadata" && -f "$plan" ]] || exit 1
+          grep -Fx "workflow_sha=${GITHUB_SHA}" "$metadata" >/dev/null
+          grep -Fx "workflow_run_id=${GITHUB_RUN_ID}" "$metadata" >/dev/null
+          grep -Fx "environment=${{ inputs.environment }}" "$metadata" >/dev/null
+
+      - name: Write runtime backend and tfvars
+        shell: bash
+        env:
+          TF_VARS: ${{ secrets.EXECUTION_ROLE_TFVARS }}
+        run: |
+          set -euo pipefail
+          cat > bootstrap/execution-role/backend.hcl <<EOF
+          bucket = "${BOOTSTRAP_STATE_BUCKET}"
+          key = "execution-roles/terraform.tfstate"
+          region = "${AWS_REGION}"
+          encrypt = true
+          kms_key_id = "${BOOTSTRAP_KMS_KEY_ARN}"
+          allowed_account_ids = ["${MANAGEMENT_ACCOUNT_ID}"]
+          dynamodb_table = "${BOOTSTRAP_LOCK_TABLE}"
+          EOF
+          printf '%s\n' "$TF_VARS" > bootstrap/execution-role/terraform.tfvars
+          chmod 600 bootstrap/execution-role/backend.hcl bootstrap/execution-role/terraform.tfvars
+
+      - name: Revalidate runtime execution-role inputs
+        shell: bash
+        env:
+          EXPECTED_ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          set -euo pipefail
+          python3 <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          text = Path("bootstrap/execution-role/terraform.tfvars").read_text(encoding="utf-8")
+          environment = os.environ["EXPECTED_ENVIRONMENT"]
+
+          def get_string(name):
+              match = re.search(rf'^\s*{re.escape(name)}\s*=\s*"([^"]*)"', text, re.MULTILINE)
+              if not match:
+                  raise SystemExit(f"Missing required variable: {name}")
+              return match.group(1)
+
+          if get_string("environment_name") != environment:
+              raise SystemExit("environment_name does not match the workflow environment input")
+          if "<" in text or ">" in text:
+              raise SystemExit("Execution-role tfvars contains unresolved placeholders")
+          PY
+
+      - name: Initialize and select workspace
+        run: |
+          terraform -chdir=bootstrap/execution-role init -input=false -backend-config=backend.hcl
+          terraform -chdir=bootstrap/execution-role workspace select "${{ inputs.environment }}"
+
+      - name: Verify management account
+        run: |
+          caller_account="$(aws sts get-caller-identity --query Account --output text)"
+          [[ "$caller_account" == "${MANAGEMENT_ACCOUNT_ID}" ]] || exit 1
+
+      - name: Apply exact reviewed plan
+        run: terraform -chdir=bootstrap/execution-role apply -input=false "$GITHUB_WORKSPACE/downloaded-plan/bootstrap/execution-role/tfplan"

@@ -1,0 +1,4 @@
+state_bucket_name     = "<STATE_BUCKET_NAME_FROM_BOOTSTRAP>"
+aws_region            = "<AWS_REGION_FROM_BOOTSTRAP>"
+management_account_id = "<MANAGEMENT_ACCOUNT_ID_FROM_BOOTSTRAP>"
+state_kms_key_arn     = "<STATE_KMS_KEY_ARN_FROM_BOOTSTRAP>"

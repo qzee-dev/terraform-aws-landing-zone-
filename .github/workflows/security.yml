@@ -1,0 +1,27 @@
+name: Deploy Security Environment
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: landing-zone-security
+  cancel-in-progress: false
+jobs:
+  deploy:
+    uses: ./.github/workflows/reusable-terraform.yml
+    with:
+      environment-name: security
+      root: environments/security
+      account-id: ${{ vars.SECURITY_ACCOUNT_ID }}
+      management-account-id: ${{ vars.LZ_MANAGEMENT_ACCOUNT_ID }}
+      aws-region: ${{ vars.AWS_REGION || 'us-east-1' }}
+      backend-bucket: ${{ vars.LZ_STATE_BUCKET_SECURITY }}
+      backend-key: security/terraform.tfstate
+      backend-kms-key-arn: ${{ vars.LZ_STATE_KMS_KEY_SECURITY }}
+      approval-environment: security-production
+    secrets:
+      pipeline_role_arn: ${{ secrets.PIPELINE_ROLE_ARN }}
+      state_role_arn: ${{ secrets.STATE_ROLE_ARN }}
+      execution_role_arn: ${{ secrets.EXECUTION_ROLE_ARN }}
+      terraform_tfvars: ${{ secrets.TERRAFORM_TFVARS }}

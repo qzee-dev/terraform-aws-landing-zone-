@@ -1,0 +1,20 @@
+environment_name         = "sandbox"
+target_account_id        = "<SANDBOX_ACCOUNT_ID_FROM_BOOTSTRAP>"
+bootstrap_role_arn       = "arn:aws:iam::<SANDBOX_ACCOUNT_ID_FROM_BOOTSTRAP>:role/OrganizationAccountAccessRole"
+trusted_pipeline_role_arn = "<GITHUB_ACTIONS_PIPELINE_ROLE_ARN_FROM_SHARED_SERVICES_OUTPUT>"
+role_name                = "TerraformExecutionRole"
+
+# Replace with a reviewed policy for the selected environment.
+permissions_policy_json = <<-POLICY
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ReplaceWithEnvironmentSpecificPermissions",
+      "Effect": "Allow",
+      "Action": ["<REPLACE_WITH_REQUIRED_ACTIONS>"],
+      "Resource": ["<REPLACE_WITH_SCOPED_RESOURCE_ARNS>"]
+    }
+  ]
+}
+POLICY

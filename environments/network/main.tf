@@ -258,8 +258,7 @@ resource "aws_cloudwatch_log_group" "network_firewall_alert" {
 }
 
 resource "aws_networkfirewall_logging_configuration" "inspection" {
-  firewall_arn                = aws_networkfirewall_firewall.inspection.arn
-  enable_monitoring_dashboard = true
+  firewall_arn = aws_networkfirewall_firewall.inspection.arn
 
   logging_configuration {
     log_destination_config {

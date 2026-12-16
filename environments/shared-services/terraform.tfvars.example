@@ -1,5 +1,6 @@
 expected_account_id = "<SHARED_SERVICES_ACCOUNT_ID_FROM_BOOTSTRAP>"
-terraform_role_arn  = "<ARN_OF_SHARED_SERVICES_TERRAFORM_EXECUTION_ROLE>"
+# Replace with the terraform_role_arn output from bootstrap/execution-role.
+terraform_role_arn  = "arn:aws:iam::<SHARED_SERVICES_ACCOUNT_ID_FROM_BOOTSTRAP>:role/TerraformExecutionRole"
 
 transit_gateway_id = "<TRANSIT_GATEWAY_ID_FROM_NETWORK_OUTPUT>"
 transit_route_cidrs = [

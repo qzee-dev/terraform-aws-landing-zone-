@@ -14,15 +14,23 @@ state_bucket_name = "<GLOBALLY_UNIQUE_BOOTSTRAP_STATE_BUCKET>"
 # Per-environment buckets are named <prefix>-<management-account-id>-<environment>.
 environment_state_bucket_prefix = "<UNIQUE_LOWERCASE_BUCKET_PREFIX>"
 
-# Existing deployment IAM roles. Use a different source role for each environment.
-state_backend_trusted_principal_arns = {
-  management      = "<ARN_OF_EXISTING_MANAGEMENT_DEPLOYER_ROLE>"
-  security        = "<ARN_OF_EXISTING_SECURITY_DEPLOYER_ROLE>"
-  log-archive     = "<ARN_OF_EXISTING_LOG_ARCHIVE_DEPLOYER_ROLE>"
-  network         = "<ARN_OF_EXISTING_NETWORK_DEPLOYER_ROLE>"
-  shared-services = "<ARN_OF_EXISTING_SHARED_SERVICES_DEPLOYER_ROLE>"
-  workload-dev    = "<ARN_OF_EXISTING_DEV_DEPLOYER_ROLE>"
-  workload-stage  = "<ARN_OF_EXISTING_STAGE_DEPLOYER_ROLE>"
-  workload-prod   = "<ARN_OF_EXISTING_PROD_DEPLOYER_ROLE>"
-  sandbox         = "<ARN_OF_EXISTING_SANDBOX_DEPLOYER_ROLE>"
-}
+
+
+# Initial bootstrap: one existing IAM role in the management account. This is
+# temporarily trusted by all nine state roles so the new accounts can be built.
+state_backend_bootstrap_principal_arn = "arn:aws:iam::<MANAGEMENT_ACCOUNT_ID>:role/<EXISTING_MANAGEMENT_BOOTSTRAP_ROLE>"
+use_bootstrap_state_trust             = true
+
+# After environment-specific deployer roles exist, set use_bootstrap_state_trust
+# to false and fill this map with their exact ARNs. Keep each role distinct.
+# state_backend_trusted_principal_arns = {
+#   management      = "<MANAGEMENT_DEPLOYER_ROLE_ARN>"
+#   security        = "<SECURITY_DEPLOYER_ROLE_ARN>"
+#   log-archive     = "<LOG_ARCHIVE_DEPLOYER_ROLE_ARN>"
+#   network         = "<NETWORK_DEPLOYER_ROLE_ARN>"
+#   shared-services = "<SHARED_SERVICES_DEPLOYER_ROLE_ARN>"
+#   workload-dev    = "<DEV_DEPLOYER_ROLE_ARN>"
+#   workload-stage  = "<STAGE_DEPLOYER_ROLE_ARN>"
+#   workload-prod   = "<PROD_DEPLOYER_ROLE_ARN>"
+#   sandbox         = "<SANDBOX_DEPLOYER_ROLE_ARN>"
+# }

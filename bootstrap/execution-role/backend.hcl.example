@@ -1,0 +1,7 @@
+bucket               = "<BOOTSTRAP_STATE_BUCKET_NAME>"
+key                  = "execution-roles/terraform.tfstate"
+region               = "<AWS_REGION>"
+encrypt              = true
+kms_key_id           = "<BOOTSTRAP_STATE_KMS_KEY_ARN>"
+allowed_account_ids  = ["<MANAGEMENT_ACCOUNT_ID>"]
+dynamodb_table       = "<BOOTSTRAP_LOCK_TABLE_NAME>"

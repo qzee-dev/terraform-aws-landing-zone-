@@ -27,7 +27,8 @@ Collect these before deployment:
 | `<ORGANIZATION_ID>` | AWS Organizations ID output by bootstrap |
 | `<ORGANIZATION_ROOT_ID>` | Organizations root ID output by bootstrap; Security Hub policy target |
 | `<APPROVED_LOG_RETENTION_DAYS>` | Integer CloudTrail and S3 access-log retention period approved by legal/audit (90+ days); leave at `0` for no lifecycle expiry until approved |
-| `<DEPLOYER_ROLE_ARN_ENV>` | Existing, unique source IAM role ARN trusted by the state backend for one environment |
+| `<BOOTSTRAP_PRINCIPAL_ROLE_ARN>` | Existing management-account role temporarily trusted for initial state access |
+| `<DEPLOYER_ROLE_ARN_ENV>` | Final, unique source IAM role ARN trusted by one environment's state backend |
 | `<TERRAFORM_EXECUTION_ROLE_ARN_ENV>` | Role Terraform assumes in the target account to manage its infrastructure |
 | `<IDENTITY_CENTER_GROUP_ID_...>` | Existing group IDs provisioned into this Identity Center instance |
 | `<MEMBER_ACCOUNT_ID_...>` | Actual account IDs, from bootstrap outputs or the existing-account inventory |
@@ -366,8 +367,9 @@ exercises.
    accounts cannot be mixed in one Organization.
 5. Inventory workloads, compliance needs, account owners, service quotas,
    Region constraints, CIDRs, DNS, on-premises routes, and account email aliases.
-6. Define unique controlled email aliases for each new member account. Define
-   one existing, unique source role for each environment's state backend.
+6. Define unique controlled email aliases for each new member account. Select
+   one existing management-account IAM role for temporary bootstrap state
+   access; the new member-account deployer roles will be created later.
 7. Install Terraform `>= 1.10` and AWS CLI; this repository pins the AWS
    provider to `5.100.0`. Install `jq`; configure MFA-protected
    bootstrap credentials. Confirm the current identity is in
@@ -385,10 +387,12 @@ exercises.
 
 2. Replace all placeholders with real local values. At minimum configure:
    `<MANAGEMENT_ACCOUNT_ID>`, eight unique account emails, `<STATE_BUCKET_NAME>`,
-   `<STATE_BUCKET_PREFIX>`, and nine **different existing** source-role ARNs.
-   Each source role must be allowed to assume only its intended state role.
-   Do not use the management provider role as a state role unless that trust is
-   explicitly approved.
+   `<STATE_BUCKET_PREFIX>`, and an existing management-account role as
+   `state_backend_bootstrap_principal_arn`. Leave
+   `use_bootstrap_state_trust = true` and the final trusted-principal map empty
+   for this first apply. The management role will temporarily be able to assume
+   all nine state roles; finalize per-environment trust after deployer roles
+   have been created.
 3. Review the bootstrap Terraform and confirm no Organization already exists
    in this management account. Bootstrap creates the Organization, OUs,
    accounts, buckets, KMS keys, state roles, and bootstrap lock table.
@@ -404,6 +408,51 @@ exercises.
    Do not approve a plan that shows unexpected Organization/account creation.
 5. Capture output IDs in `<APPROVED_SECRET_STORE>` or another controlled
    inventory. Do not commit generated outputs or IDs.
+
+### Complete the clean-start role sequence
+
+The first bootstrap cannot trust deployment roles in accounts that do not yet
+exist. Use the existing management role as the temporary operator identity:
+
+1. Use `bootstrap/execution-role` to create a `TerraformExecutionRole` in each
+   new account. For member accounts, use that account's
+   `OrganizationAccountAccessRole` as `bootstrap_role_arn`; for management,
+   use an existing authorized management role. Initially set
+   `trusted_pipeline_role_arn` to the management bootstrap role so you can run
+   environment roots manually. Use a reviewed, least-privilege
+   `permissions_policy_json`. The management bootstrap role must be allowed to
+   assume the environment state roles as well as these execution roles.
+2. Set each environment's `terraform_role_arn` to its execution-role output.
+   Run initial environment plans/applies with the management bootstrap
+   identity; it is temporarily trusted by each environment state role.
+3. Create distinct environment deployer identities (for example, the relevant
+   GitHub OIDC pipeline roles). For each environment, identify the role that
+   will actually initialize its backend. The Shared Services root exposes
+   configured pipeline-role ARNs as `github_actions_pipeline_role_arns`:
+
+   ```sh
+   terraform -chdir=environments/shared-services output -json github_actions_pipeline_role_arns
+   ```
+
+   Update each `TerraformExecutionRole` to trust its exact pipeline role and
+   grant that pipeline role permission to assume its matching execution role.
+4. Ensure each deployer also has `sts:AssumeRole` permission for only its
+   matching `TerraformStateAccess-*` role. Set
+   `use_bootstrap_state_trust = false`, populate all nine entries in
+   `state_backend_trusted_principal_arns`, then review and apply the bootstrap
+   trust-policy changes using the existing remote bootstrap state:
+
+   ```sh
+   terraform -chdir=bootstrap plan
+   terraform -chdir=bootstrap apply
+   ```
+
+   Inspect the plan before approving. This is the step that restores
+   per-environment state access isolation.
+
+Do not use the shared bootstrap identity as the final source role for every
+environment. It is intentionally broad and should only bridge the period
+before the account-specific deployment identities exist.
 
 **Never use `scripts/bootstrap-state.sh` for an existing Organization.** This
 repo does not import/adopt accounts via that script.

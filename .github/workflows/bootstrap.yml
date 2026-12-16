@@ -1,0 +1,314 @@
+name: Bootstrap AWS Landing Zone
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: Type BOOTSTRAP to authorize a greenfield Organization plan
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: landing-zone-bootstrap
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+  MANAGEMENT_ACCOUNT_ID: ${{ vars.LZ_MANAGEMENT_ACCOUNT_ID }}
+  BOOTSTRAP_ROLE_ARN: ${{ secrets.LANDING_ZONE_BOOTSTRAP_ROLE_ARN }}
+  BOOTSTRAP_STATE_BUCKET: ${{ vars.LZ_BOOTSTRAP_STATE_BUCKET }}
+  ENVIRONMENT_STATE_PREFIX: ${{ vars.LZ_ENVIRONMENT_STATE_PREFIX }}
+
+jobs:
+  authorize:
+    name: Confirm greenfield bootstrap
+    runs-on: ubuntu-latest
+    steps:
+      - name: Reject invalid confirmation
+        run: |
+          if [[ "${{ inputs.confirmation }}" != "BOOTSTRAP" ]]; then
+            echo "The confirmation input must be exactly BOOTSTRAP." >&2
+            exit 1
+          fi
+
+  plan:
+    name: Plan existing bootstrap root
+    needs: authorize
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pinned Checkov
+        run: python -m pip install --disable-pip-version-check checkov==3.2.474
+
+      - name: Configure AWS OIDC credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.BOOTSTRAP_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: landing-zone-bootstrap-plan
+
+      - name: Verify management account
+        shell: bash
+        run: |
+          set -euo pipefail
+          caller_account="$(aws sts get-caller-identity --query Account --output text)"
+          if [[ "$caller_account" != "${MANAGEMENT_ACCOUNT_ID}" ]]; then
+            echo "Expected management account ${MANAGEMENT_ACCOUNT_ID}, got ${caller_account}" >&2
+            exit 1
+          fi
+
+      - name: Generate runtime bootstrap tfvars
+        shell: bash
+        env:
+          LOG_ARCHIVE_EMAIL: ${{ secrets.LZ_LOG_ARCHIVE_ACCOUNT_EMAIL }}
+          SECURITY_EMAIL: ${{ secrets.LZ_SECURITY_ACCOUNT_EMAIL }}
+          NETWORK_EMAIL: ${{ secrets.LZ_NETWORK_ACCOUNT_EMAIL }}
+          SHARED_SERVICES_EMAIL: ${{ secrets.LZ_SHARED_SERVICES_ACCOUNT_EMAIL }}
+          PRODUCTION_EMAIL: ${{ secrets.LZ_PRODUCTION_ACCOUNT_EMAIL }}
+          STAGING_EMAIL: ${{ secrets.LZ_STAGING_ACCOUNT_EMAIL }}
+          DEVELOPMENT_EMAIL: ${{ secrets.LZ_DEVELOPMENT_ACCOUNT_EMAIL }}
+          SANDBOX_EMAIL: ${{ secrets.LZ_SANDBOX_ACCOUNT_EMAIL }}
+        run: |
+          python3 <<'PY'
+          import json
+          import os
+          import re
+
+          account_id = os.environ["MANAGEMENT_ACCOUNT_ID"]
+          region = os.environ["AWS_REGION"]
+          state_bucket = os.environ["BOOTSTRAP_STATE_BUCKET"]
+          prefix = os.environ["ENVIRONMENT_STATE_PREFIX"]
+          role_arn = os.environ["BOOTSTRAP_ROLE_ARN"]
+
+          if not re.fullmatch(r"[0-9]{12}", account_id):
+              raise SystemExit("LZ_MANAGEMENT_ACCOUNT_ID must be a 12-digit account ID")
+          if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", state_bucket):
+              raise SystemExit("LZ_BOOTSTRAP_STATE_BUCKET is not a valid S3 bucket name")
+          if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,30}[a-z0-9]", prefix):
+              raise SystemExit("LZ_ENVIRONMENT_STATE_PREFIX is not valid")
+          if not re.fullmatch(rf"arn:aws:iam::{account_id}:role/.+", role_arn):
+              raise SystemExit("LANDING_ZONE_BOOTSTRAP_ROLE_ARN is not a role ARN in the management account")
+
+          required = {
+              "LOG_ARCHIVE_EMAIL": "log_archive_account_email",
+              "SECURITY_EMAIL": "security_tooling_account_email",
+              "NETWORK_EMAIL": "network_account_email",
+              "SHARED_SERVICES_EMAIL": "shared_system_account_email",
+              "PRODUCTION_EMAIL": "production_account_email",
+              "STAGING_EMAIL": "staging_account_email",
+              "DEVELOPMENT_EMAIL": "development_account_email",
+              "SANDBOX_EMAIL": "sandbox_account_email",
+          }
+          emails = {}
+          for environment, variable in required.items():
+              email = os.environ[environment]
+              if not email or "<" in email or ">" in email:
+                  raise SystemExit(f"{environment} must contain a real controlled account email")
+              emails[variable] = email
+
+          values = [
+              ("aws_region", region),
+              ("expected_management_account_id", account_id),
+              ("log_archive_account_email", emails["log_archive_account_email"]),
+              ("security_tooling_account_email", emails["security_tooling_account_email"]),
+              ("network_account_email", emails["network_account_email"]),
+              ("shared_system_account_email", emails["shared_system_account_email"]),
+              ("production_account_email", emails["production_account_email"]),
+              ("staging_account_email", emails["staging_account_email"]),
+              ("development_account_email", emails["development_account_email"]),
+              ("sandbox_account_email", emails["sandbox_account_email"]),
+              ("state_bucket_name", state_bucket),
+              ("environment_state_bucket_prefix", prefix),
+              ("state_backend_bootstrap_principal_arn", role_arn),
+          ]
+
+          lines = ["use_bootstrap_state_trust = true"]
+          for name, value in values:
+              lines.append(f"{name} = {json.dumps(value)}")
+
+          with open("bootstrap/terraform.tfvars", "w", encoding="utf-8") as tfvars:
+              tfvars.write("\n".join(lines) + "\n")
+          os.chmod("bootstrap/terraform.tfvars", 0o600)
+          PY
+
+      - name: Check formatting
+        run: terraform fmt -check -recursive bootstrap
+
+      - name: Initialize bootstrap without a backend
+        run: terraform -chdir=bootstrap init -backend=false -input=false
+
+      - name: Validate bootstrap
+        run: terraform -chdir=bootstrap validate
+
+      - name: Run Checkov
+        run: |
+          mkdir -p checkov-results
+          checkov \
+            -d bootstrap \
+            --framework terraform \
+            --output cli \
+            --output json \
+            --output-file-path checkov-results
+
+      - name: Confirm no Organization already exists
+        shell: bash
+        run: |
+          set -euo pipefail
+          organization_output="$(aws organizations describe-organization 2>&1)" && {
+            echo "An AWS Organization already exists. This greenfield bootstrap must not run." >&2
+            echo "$organization_output" >&2
+            exit 1
+          } || {
+            status=$?
+            if [[ "$organization_output" != *"AWSOrganizationsNotInUseException"* ]]; then
+              echo "Unable to verify that no AWS Organization exists: $organization_output" >&2
+              exit "$status"
+            fi
+          }
+
+      - name: Plan bootstrap
+        run: terraform -chdir=bootstrap plan -input=false -out=tfplan
+
+      - name: Create plan metadata
+        shell: bash
+        run: |
+          cat > bootstrap/plan-metadata.txt <<EOF
+          workflow_sha=${GITHUB_SHA}
+          workflow_run_id=${GITHUB_RUN_ID}
+          workflow_run_attempt=${GITHUB_RUN_ATTEMPT}
+          EOF
+          chmod 600 bootstrap/plan-metadata.txt
+
+      - name: Upload bootstrap plan and evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: landing-zone-bootstrap-${{ github.run_id }}
+          path: |
+            bootstrap/tfplan
+            bootstrap/plan-metadata.txt
+            checkov-results
+          if-no-files-found: error
+          retention-days: 30
+
+  apply:
+    name: Apply reviewed bootstrap plan
+    needs: plan
+    runs-on: ubuntu-latest
+    environment: bootstrap-production
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+
+      - name: Configure AWS OIDC credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.BOOTSTRAP_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: landing-zone-bootstrap-apply
+
+      - name: Download reviewed plan
+        uses: actions/download-artifact@v4
+        with:
+          name: landing-zone-bootstrap-${{ github.run_id }}
+          path: bootstrap-plan
+
+      - name: Verify downloaded plan metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          metadata="bootstrap-plan/bootstrap/plan-metadata.txt"
+          if [[ ! -f "$metadata" ]]; then
+            echo "Downloaded plan metadata is missing." >&2
+            exit 1
+          fi
+          if ! grep -Fx "workflow_sha=${GITHUB_SHA}" "$metadata" >/dev/null; then
+            echo "Downloaded plan belongs to a different commit." >&2
+            exit 1
+          fi
+          if ! grep -Fx "workflow_run_id=${GITHUB_RUN_ID}" "$metadata" >/dev/null; then
+            echo "Downloaded plan belongs to a different workflow run." >&2
+            exit 1
+          fi
+          if [[ ! -f "bootstrap-plan/bootstrap/tfplan" ]]; then
+            echo "Downloaded Terraform plan is missing." >&2
+            exit 1
+          fi
+
+      - name: Verify management account
+        shell: bash
+        run: |
+          set -euo pipefail
+          caller_account="$(aws sts get-caller-identity --query Account --output text)"
+          if [[ "$caller_account" != "${MANAGEMENT_ACCOUNT_ID}" ]]; then
+            echo "Expected management account ${MANAGEMENT_ACCOUNT_ID}, got ${caller_account}" >&2
+            exit 1
+          fi
+
+      - name: Initialize provider plugins for saved-plan apply
+        run: terraform -chdir=bootstrap init -backend=false -input=false
+
+      - name: Apply exact reviewed plan
+        run: terraform -chdir=bootstrap apply -input=false "$GITHUB_WORKSPACE/bootstrap-plan/bootstrap/tfplan"
+
+      - name: Read bootstrap backend outputs
+        id: backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          state_bucket="$(terraform -chdir=bootstrap output -raw state_bucket_name)"
+          state_kms_key="$(terraform -chdir=bootstrap output -raw state_kms_key_arn)"
+          lock_table="$(terraform -chdir=bootstrap output -raw lock_table_name)"
+          state_region="$(terraform -chdir=bootstrap output -raw aws_region)"
+          management_account_id="$(terraform -chdir=bootstrap output -raw management_account_id)"
+
+          echo "bucket=$state_bucket" >> "$GITHUB_OUTPUT"
+          echo "kms_key=$state_kms_key" >> "$GITHUB_OUTPUT"
+          echo "lock_table=$lock_table" >> "$GITHUB_OUTPUT"
+          echo "region=$state_region" >> "$GITHUB_OUTPUT"
+          echo "management_account_id=$management_account_id" >> "$GITHUB_OUTPUT"
+
+      - name: Initialize existing bootstrap remote backend
+        run: |
+          if aws s3api head-object \
+            --bucket "${{ steps.backend.outputs.bucket }}" \
+            --key bootstrap/terraform.tfstate >/dev/null 2>&1; then
+            echo "Refusing to migrate over an existing bootstrap remote state object." >&2
+            exit 1
+          fi
+          terraform -chdir=bootstrap init -input=false -migrate-state -force-copy \
+            -backend-config="bucket=${{ steps.backend.outputs.bucket }}" \
+            -backend-config="key=bootstrap/terraform.tfstate" \
+            -backend-config="region=${{ steps.backend.outputs.region }}" \
+            -backend-config="encrypt=true" \
+            -backend-config="kms_key_id=${{ steps.backend.outputs.kms_key }}" \
+            -backend-config="allowed_account_ids=${{ steps.backend.outputs.management_account_id }}" \
+            -backend-config="dynamodb_table=${{ steps.backend.outputs.lock_table }}"
+
+      - name: Generate ephemeral environment backends
+        run: scripts/configure-backends.sh
+
+      - name: Verify bootstrap outputs
+        run: |
+          terraform -chdir=bootstrap output
+          terraform -chdir=bootstrap output -json environment_backend_configs | jq .

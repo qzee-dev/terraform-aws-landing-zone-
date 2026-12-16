@@ -137,28 +137,52 @@ variable "environment_state_bucket_prefix" {
   }
 }
 
-variable "state_backend_trusted_principal_arns" {
-  description = "One existing IAM role ARN allowed to assume the state access role for each environment."
-  type        = map(string)
+variable "state_backend_bootstrap_principal_arn" {
+  description = "Existing management-account IAM role temporarily trusted by all environment state roles during initial bootstrap."
+  type        = string
 
   validation {
-    condition = length(var.state_backend_trusted_principal_arns) == 9 && alltrue([
-      for environment in ["management", "security", "log-archive", "network", "shared-services", "workload-dev", "workload-stage", "workload-prod", "sandbox"] :
-      contains(keys(var.state_backend_trusted_principal_arns), environment)
-    ])
-    error_message = "Provide exactly one trusted principal ARN for every environment backend."
+    condition = can(regex(
+      "^arn:aws:iam::${var.expected_management_account_id}:role/.+$",
+      var.state_backend_bootstrap_principal_arn
+    ))
+    error_message = "Use an existing IAM role ARN in the management account for initial bootstrap access."
+  }
+}
+
+variable "use_bootstrap_state_trust" {
+  description = "Temporarily trust the management bootstrap role for all environment states until environment-specific deployer roles exist."
+  type        = bool
+  default     = true
+}
+
+variable "state_backend_trusted_principal_arns" {
+  description = "Final, distinct IAM role ARNs allowed to assume each environment state role; required when bootstrap trust is disabled."
+  type        = map(string)
+  default     = {}
+
+  validation {
+    condition = var.use_bootstrap_state_trust ? length(var.state_backend_trusted_principal_arns) == 0 : (
+      length(var.state_backend_trusted_principal_arns) == 9 && alltrue([
+        for environment in ["management", "security", "log-archive", "network", "shared-services", "workload-dev", "workload-stage", "workload-prod", "sandbox"] :
+        contains(keys(var.state_backend_trusted_principal_arns), environment)
+      ])
+    )
+    error_message = "Use an empty trusted-principal map during initial bootstrap, or provide exactly one principal for every environment when finalizing state trust."
   }
 
   validation {
-    condition = alltrue([
+    condition = var.use_bootstrap_state_trust || alltrue([
       for principal_arn in values(var.state_backend_trusted_principal_arns) :
       can(regex("^arn:aws:iam::[0-9]{12}:role/.+$", principal_arn))
     ])
-    error_message = "Replace every principal placeholder with an existing IAM role ARN."
+    error_message = "When finalizing state trust, provide valid IAM role ARNs for all environments."
   }
 
   validation {
-    condition     = length(toset(values(var.state_backend_trusted_principal_arns))) == 9
+    condition = var.use_bootstrap_state_trust || (
+      length(toset(values(var.state_backend_trusted_principal_arns))) == 9
+    )
     error_message = "Use a different trusted source role for each environment to preserve state isolation."
   }
 }
